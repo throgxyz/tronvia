@@ -1,73 +1,140 @@
 # tronvia
 
-Async Rust SDK for TRON node HTTP APIs and TronGrid v1. The crate uses the shared address, transaction, signer, and contract types in [tron-core](https://github.com/throgxyz/tron-core).
+[![Crates.io release pending](https://img.shields.io/badge/crates.io-release%20pending-lightgrey.svg)](#installation)
+[![Build API docs locally](https://img.shields.io/badge/docs-build%20locally-blue.svg)](#documentation)
+[![License MIT or Apache-2.0](https://img.shields.io/badge/license-MIT%20%2F%20Apache--2.0-blue.svg)](#license)
+[![Rust 1.91.1+](https://img.shields.io/badge/rust-1.91.1%2B-orange.svg)](https://www.rust-lang.org)
+[![CI](https://github.com/throgxyz/tronvia/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/throgxyz/tronvia/actions/workflows/ci.yml)
 
-## Usage
+> 🚧 **Development status**
+> tronvia is under active development. The public API may change before the first release.
 
-To build a source checkout, run `cargo build --locked`. The shared TRON crates are resolved from crates.io.
+Async Rust SDK for TRON node HTTP APIs and TronGrid v1. Read chain state, query indexed TRC-20 activity, and build, sign, and broadcast transactions.
+
+Use [tronz](https://github.com/throgxyz/tronz) for gRPC. Both SDKs use shared TRON types from [tron-core](https://github.com/throgxyz/tron-core).
+
+## Installation
+
+Add the Git dependency to your project. The examples use Tokio.
+
+```sh
+cargo add tronvia --git https://github.com/throgxyz/tronvia
+cargo add tokio --features macros,rt-multi-thread
+```
+
+| Cargo feature | Enables |
+| --- | --- |
+| `contracts` | Typed TRC-20 and TRC-721 bindings |
+| `jsonrpc` | Typed JSON-RPC queries through `client.rpc()` |
+
+Both features are opt-in. Transaction signing is available with the default feature set.
+
+## Quick start
+
+Read the latest block and a solidified account on Nile. Set `TRONVIA_API_KEY` if your TronGrid endpoint requires authentication.
+
+```rust,no_run
+use tronvia::{Client, NILE, primitives::Address};
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut builder = Client::builder(NILE);
+    if let Ok(key) = std::env::var("TRONVIA_API_KEY") {
+        builder = builder.api_key(key);
+    }
+    let client = builder.build()?;
+
+    let address: Address = "TUoHaVjx7n5xz8LwPRDckgFrDWhMhuSuJM".parse()?;
+    let block = client.wallet().get_now_block().await?;
+    let account = client.solidity().get_account(address).await?;
+    println!("Latest block: {}", block.number);
+    println!("Solidified account: {account:?}");
+    Ok(())
+}
+```
+
+Use `Client::mainnet()` for TronGrid mainnet or `Client::builder(url)` for a hosted or self-managed endpoint. Handles from the same client share connection pooling, authentication, and timeouts. Create separate clients when the node and indexer use different URLs.
+
+### Query confirmed TRC-20 history
+
+TronGrid v1 serves indexed account history. A page contains the records and a fingerprint when another page is available.
 
 ```rust,no_run
 use tronvia::{Client, indexer::Trc20TransactionQuery, primitives::Address};
 
 # async fn run() -> Result<(), Box<dyn std::error::Error>> {
-let client = Client::builder("https://api.trongrid.io")
+let client = Client::mainnet()
     .api_key(std::env::var("TRONVIA_API_KEY")?)
     .build()?;
-
 let address: Address = "TUoHaVjx7n5xz8LwPRDckgFrDWhMhuSuJM".parse()?;
-let account = client.solidity().get_account(address).await?;
 
 let mut query = Trc20TransactionQuery::default();
 query.filters.only_confirmed = Some(true);
-query.filters.only_to = Some(true);
 let page = client.indexer().trc20_transactions(address, &query).await?;
-# let _ = (account, page);
+println!("TRC-20 transactions on this page: {}", page.records.len());
 # Ok(())
 # }
 ```
 
-Use a custom HTTP URL for a self-hosted node or local fixture. TronGrid v1 calls need an endpoint that serves the indexed API. All handles from one client share its connection pool, API key, and timeouts. Separate clients can point at different FullNode, SolidityNode, or indexer endpoints.
+## Choose an API handle
 
-## API coverage
-
-| Handle | Implemented operations |
+| Handle | Use it for |
 | --- | --- |
-| `client.wallet()` | Account, Bandwidth, and resource state, block headers by height, ID, range, or recent count, transaction counts and receipt lookup, witnesses, proposals, market orders, delegation indexes, peers, pending-pool lookup, node info, rewards, chain counters, TRC-10 metadata, Bancor exchanges, order-book pairs and prices, delegation and unfreeze quotas, contract metadata, constant calls, Energy estimation, shielded key helpers, expanded spending keys, payment addresses, spend authorization, TRX transfer, TRC-10 transfer, vote, Stake 2.0 freeze, unfreeze, delegate, reward withdrawal, and contract-call construction, signed broadcast, and resource preflight |
-| `client.solidity()` | Solidified accounts, account-id lookup, block headers by height, ID, range, or recent count, transaction counts and receipts, witnesses, market orders, delegation indexes, node info, rewards, price schedules, TRC-10 metadata, Bancor exchanges, order-book pairs and prices, delegation and unfreeze quotas, constant calls, and dedicated Energy estimation |
-| `client.pbft()` | The same confirmed reads java-tron serves under `/walletpbft`: accounts, blocks, transactions, receipts, witnesses, TRC-10 metadata, Bancor exchanges, market orders, delegation, quotas, node info, rewards, and price schedules |
-| `client.indexer()` | TronGrid v1 account state, native and TRC-20 histories, TRC-20 balances, internal transactions, contract transactions, and events by contract, transaction, or block. Automatic fingerprint pagination follows those histories and the contract-transaction and event lists |
-| `client.rpc()` | Scalar JSON-RPC reads with the `jsonrpc` feature: chain and client identity, network status, balances, storage, code, transaction counts, account lists, and block-filter ids. Block, transaction, receipt, log, and call payloads stay internal until they have a field model |
+| `client.wallet()` | Latest FullNode state, accounts, blocks, receipts, Energy and Bandwidth, staking and delegation, contract calls, transaction building and broadcast |
+| `client.solidity()` | Solidified accounts, blocks and receipts, on-chain price schedules, and constant contract calls |
+| `client.pbft()` | PBFT-confirmed reads on endpoints that serve `/walletpbft` |
+| `client.indexer()` | TronGrid v1 account history, TRC-20 balances and transfers, internal transactions, and events with fingerprint pagination |
+| `client.rpc()` | Chain and network identity, balances, storage, code, transaction counts, and block filters with the `jsonrpc` feature |
 
-`Wallet::with_signer` builds, signs, and broadcasts every contract type `build_transaction` accepts: transfers, TRC-10 issuance and updates, votes, Stake 1.0 and Stake 2.0, delegation, rewards, governance proposals, witness updates, account and permission changes, Bancor exchanges, market orders, contract deployment, and contract calls. Contract deployment requires `fee_limit`. Automatic send posts the JSON body to `/wallet/broadcasttransaction`. That servlet rebuilds `raw_data` from the JSON contract, and the transaction ID is the hash of the rebuilt bytes. Proposal parameters are emitted in ascending key order both when the transaction is created and when it is broadcast. java-tron's protobuf-java 3.25.8 encodes those map entries in that array order, so the rebuilt parameter matches the signed bytes. `Wallet::broadcast_hex` submits the signed protobuf through `/wallet/broadcasthex` on nodes that expose it. The optional `contracts` feature adds shared TRC-20 and TRC-721 bindings on that wallet. Responses without a settled field model stay inside the crate.
+## Transactions and fees
 
-Pass an explicit fee limit to cap a contract call. If a signer-backed contract call omits it, the wallet estimates Energy, reads the current chain price, and adds a 20% margin. Use a supplied fee limit when the estimate or policy requires a different cap. Resource preflight reports estimated costs and does not broadcast.
+- Use `wallet.build_transaction(request)` to obtain an unsigned transaction. Use `wallet.with_signer(signer).send_transaction(request)` to build, sign, and broadcast the same set of contract types.
+- Use resource preflight to estimate costs before sending. Contract deployment requires an explicit `fee_limit`. For signer-backed contract calls that omit it, the wallet estimates Energy, reads the chain price, and adds a 20% margin.
+- Use `Wallet::broadcast_hex` to submit signed protobuf bytes as-is on endpoints that expose `/wallet/broadcasthex`. JSON broadcast through `/wallet/broadcasttransaction` reconstructs the transaction on the node. The SDK emits proposal parameters in ascending key order during both construction and broadcast so the reconstructed bytes match the signed bytes.
+- Use `ClientBuilder::read_retries` to opt in to retries for transient GET failures. POST requests are sent once. If broadcast is uncertain, use the ID from `Error::tx_id()` to look up the result before resubmitting. Check the receipt's execution status through `client.solidity()` when the result must be solidified.
 
-Set `ClientBuilder::read_retries` to opt in to GET retries. POST requests are sent once. For uncertain broadcast responses, `Error::tx_id()` returns the locally computed ID for follow-up lookup. Inspect the execution status on a receipt, and use the SolidityNode handle when the result must be solidified.
+## Documentation
 
-## Verification
-
-```sh
-cargo test --locked --all-features
-cargo clippy --locked --all-targets --all-features -- -D warnings
-cargo test --locked --test smoke -- --ignored
-```
-
-The ignored `smoke` checks read public testnet state. Set `TRONVIA_API_KEY` if the gateway requires authentication.
-
-The separate `testnet_writes` check sends 1,000 sun on Nile, deploys a small fixture contract, and calls it. It waits for solidified receipts and checks the contract's return value. Use a disposable Nile signer funded with at least 35 test TRX and a separate recipient you control. The transfer also activates a fresh recipient. Set `TRONVIA_E2E_PRIVATE_KEY` and `TRONVIA_E2E_RECIPIENT` in your local environment. The default endpoint is Nile TronGrid. Set `ALCHEMY_API_KEY` to run against [Alchemy Tron Testnet](https://www.alchemy.com/rpc/tron-testnet). The test checks the Nile genesis block before it broadcasts.
+From a source checkout, build and open the API reference.
 
 ```sh
-cargo test --locked --test testnet_writes -- --ignored --nocapture
+cargo doc --locked --all-features --no-deps --open
 ```
-
-With the `contracts` feature, a separate Nile check deploys a TRC-20 fixture and uses the typed binding to transfer 25 tokens. It checks both solidified balances and the `Transfer` event. The signer needs at least 150 Nile test TRX in its balance to cover the configured fee caps.
-
-```sh
-cargo test --locked --features contracts --test testnet_writes nile_trc20 -- --ignored --nocapture
-```
-
-The test prints each transaction ID before waiting for its receipt. If a request or confirmation times out, look up that ID before rerunning the test.
 
 - [TRON API families](https://developers.tron.network/docs/api)
 - [TRC-20 account history and fingerprint pagination](https://developers.tron.network/docs/get-trc20-transaction-history)
-- [SolidityNode constant contract simulation](https://developers.tron.network/reference/triggerconstantcontract-1)
+
+## Testing
+
+Run the same suites as CI from a source checkout.
+
+```sh
+cargo test --locked
+cargo test --locked --all-features
+```
+
+### Live Nile checks
+
+The ignored smoke tests read public testnet state. Set `TRONVIA_API_KEY` if the gateway requires authentication.
+
+```sh
+cargo test --locked --test smoke -- --ignored
+```
+
+The write tests check the Nile genesis block before sending transactions and print the transaction IDs before waiting for solidified receipts. Set `TRONVIA_E2E_PRIVATE_KEY` to the key of a disposable Nile signer and `TRONVIA_E2E_RECIPIENT` to a separate address you control. The default endpoint is Nile TronGrid. Set `ALCHEMY_API_KEY` to use [Alchemy Tron Testnet](https://www.alchemy.com/rpc/tron-testnet).
+
+| Check | What it verifies | Signer balance |
+| --- | --- | --- |
+| `nile_builds_signs` | A 1,000 sun transfer, fixture deployment, and contract call | At least 35 Nile TRX |
+| `nile_trc20` | Fixture deployment, a 25-token transfer, solidified balances, and the `Transfer` event | At least 150 Nile TRX |
+
+```sh
+cargo test --locked --test testnet_writes nile_builds_signs -- --ignored --nocapture
+cargo test --locked --features contracts --test testnet_writes nile_trc20 -- --ignored --nocapture
+```
+
+If a write times out, look up the printed transaction ID before repeating the test.
+
+## License
+
+Dual licensed under [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE).
