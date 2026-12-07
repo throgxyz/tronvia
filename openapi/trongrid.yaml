@@ -1,0 +1,262 @@
+openapi: 3.0.3
+info:
+  title: TronGrid v1
+  version: "1.0.0"
+  description: Private HTTP contract for tronvia. Response bodies stay on the wire; public methods convert them.
+servers:
+  - url: https://api.trongrid.io
+paths:
+  /v1/accounts/{address}:
+    get:
+      operationId: indexedAccount
+      parameters:
+        - $ref: "#/components/parameters/Address"
+        - $ref: "#/components/parameters/OnlyConfirmed"
+        - $ref: "#/components/parameters/OnlyUnconfirmed"
+      responses:
+        "200":
+          description: Indexed account page.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Page"
+  /v1/accounts/{address}/transactions:
+    get:
+      operationId: accountTransactions
+      parameters:
+        - $ref: "#/components/parameters/Address"
+        - $ref: "#/components/parameters/OnlyConfirmed"
+        - $ref: "#/components/parameters/OnlyUnconfirmed"
+        - $ref: "#/components/parameters/OnlyTo"
+        - $ref: "#/components/parameters/OnlyFrom"
+        - $ref: "#/components/parameters/MinTimestamp"
+        - $ref: "#/components/parameters/MaxTimestamp"
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/OrderBy"
+        - $ref: "#/components/parameters/Fingerprint"
+      responses:
+        "200":
+          description: Native account transaction page.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Page"
+  /v1/accounts/{address}/transactions/trc20:
+    get:
+      operationId: trc20Transactions
+      parameters:
+        - $ref: "#/components/parameters/Address"
+        - $ref: "#/components/parameters/OnlyConfirmed"
+        - $ref: "#/components/parameters/OnlyUnconfirmed"
+        - $ref: "#/components/parameters/OnlyTo"
+        - $ref: "#/components/parameters/OnlyFrom"
+        - $ref: "#/components/parameters/MinTimestamp"
+        - $ref: "#/components/parameters/MaxTimestamp"
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/OrderBy"
+        - $ref: "#/components/parameters/Fingerprint"
+        - $ref: "#/components/parameters/ContractAddress"
+      responses:
+        "200":
+          description: TRC-20 transaction page.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Page"
+  /v1/accounts/{address}/trc20/balance:
+    get:
+      operationId: trc20Balances
+      parameters:
+        - $ref: "#/components/parameters/Address"
+        - $ref: "#/components/parameters/ContractAddress"
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Fingerprint"
+      responses:
+        "200":
+          description: TRC-20 balance page.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Page"
+  /v1/accounts/{address}/internal-transactions:
+    get:
+      operationId: internalTransactions
+      parameters:
+        - $ref: "#/components/parameters/Address"
+        - $ref: "#/components/parameters/OnlyConfirmed"
+        - $ref: "#/components/parameters/OnlyUnconfirmed"
+        - $ref: "#/components/parameters/OnlyTo"
+        - $ref: "#/components/parameters/OnlyFrom"
+        - $ref: "#/components/parameters/MinTimestamp"
+        - $ref: "#/components/parameters/MaxTimestamp"
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/OrderBy"
+        - $ref: "#/components/parameters/Fingerprint"
+      responses:
+        "200":
+          description: Internal transaction page.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Page"
+  /v1/contracts/{address}/transactions:
+    get:
+      operationId: contractTransactions
+      parameters:
+        - $ref: "#/components/parameters/Address"
+        - $ref: "#/components/parameters/OnlyConfirmed"
+        - $ref: "#/components/parameters/OnlyUnconfirmed"
+        - $ref: "#/components/parameters/MinTimestamp"
+        - $ref: "#/components/parameters/MaxTimestamp"
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/OrderBy"
+        - $ref: "#/components/parameters/Fingerprint"
+      responses:
+        "200":
+          description: Transactions that called a contract.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Page"
+  /v1/transactions/{transaction_id}/events:
+    get:
+      operationId: transactionEvents
+      parameters:
+        - $ref: "#/components/parameters/TransactionId"
+        - $ref: "#/components/parameters/OnlyConfirmed"
+        - $ref: "#/components/parameters/OnlyUnconfirmed"
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Fingerprint"
+      responses:
+        "200":
+          description: Events emitted by one transaction.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Page"
+  /v1/blocks/{block_number}/events:
+    get:
+      operationId: blockEvents
+      parameters:
+        - $ref: "#/components/parameters/BlockNumberPath"
+        - $ref: "#/components/parameters/OnlyConfirmed"
+        - $ref: "#/components/parameters/OnlyUnconfirmed"
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Fingerprint"
+      responses:
+        "200":
+          description: Events emitted in one block.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Page"
+  /v1/contracts/{address}/events:
+    get:
+      operationId: contractEvents
+      parameters:
+        - $ref: "#/components/parameters/Address"
+        - $ref: "#/components/parameters/EventName"
+        - $ref: "#/components/parameters/BlockNumber"
+        - $ref: "#/components/parameters/OnlyConfirmed"
+        - $ref: "#/components/parameters/OnlyUnconfirmed"
+        - $ref: "#/components/parameters/MinTimestamp"
+        - $ref: "#/components/parameters/MaxTimestamp"
+        - $ref: "#/components/parameters/OrderBy"
+        - $ref: "#/components/parameters/Fingerprint"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: Contract event page.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Page"
+components:
+  parameters:
+    Address:
+      name: address
+      in: path
+      required: true
+      schema:
+        type: string
+    OnlyConfirmed:
+      name: only_confirmed
+      in: query
+      schema:
+        type: boolean
+    OnlyUnconfirmed:
+      name: only_unconfirmed
+      in: query
+      schema:
+        type: boolean
+    MinTimestamp:
+      name: min_timestamp
+      in: query
+      schema:
+        type: integer
+        format: int64
+    MaxTimestamp:
+      name: max_timestamp
+      in: query
+      schema:
+        type: integer
+        format: int64
+    Limit:
+      name: limit
+      in: query
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 200
+    OrderBy:
+      name: order_by
+      in: query
+      schema:
+        type: string
+    Fingerprint:
+      name: fingerprint
+      in: query
+      schema:
+        type: string
+    OnlyTo:
+      name: only_to
+      in: query
+      schema:
+        type: boolean
+    OnlyFrom:
+      name: only_from
+      in: query
+      schema:
+        type: boolean
+    ContractAddress:
+      name: contract_address
+      in: query
+      schema:
+        type: string
+    EventName:
+      name: event_name
+      in: query
+      schema:
+        type: string
+    BlockNumber:
+      name: block_number
+      in: query
+      schema:
+        type: string
+    TransactionId:
+      name: transaction_id
+      in: path
+      required: true
+      schema:
+        type: string
+    BlockNumberPath:
+      name: block_number
+      in: path
+      required: true
+      schema:
+        type: string
+  schemas:
+    Page:
+      description: TronGrid list envelope. Record objects are parsed by tronvia, not by this schema.
+      type: object
+      additionalProperties: true
