@@ -1,3 +1,4 @@
 #![allow(missing_docs, clippy::all, unused)]
 
-include!(concat!(env!("OUT_DIR"), "/trongrid.rs"));
+// Regenerate from openapi/trongrid.yaml with tools/generate.sh.
+include!("api.rs");

@@ -21,8 +21,12 @@ fn to_contract_error(error: Error) -> ContractError {
         Error::BroadcastUnconfirmed { tx_id, source } => {
             ContractError::BroadcastUnconfirmed { tx_id, source }
         }
-        Error::ConfirmationTimeout { last_error, .. } => ContractError::ConfirmationTimeout {
-            last_error: last_error.map(|error| error.to_string()),
+        Error::ConfirmationTimeout { tx_id, last_error } => ContractError::ConfirmationTimeout {
+            // tron-contract 0.6 only exposes a diagnostic string on timeouts.
+            last_error: Some(match last_error {
+                Some(error) => format!("transaction {tx_id}: {error}"),
+                None => format!("transaction {tx_id}"),
+            }),
         },
         error => ContractError::from_transport(error),
     }
@@ -128,5 +132,22 @@ impl PendingContractTx for PendingTransaction {
 
     async fn get_receipt(self) -> ContractResult<TransactionInfo> {
         PendingTransaction::get_receipt(self).await.map_err(to_contract_error)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn timeout_retains_transaction_id_and_polling_error() {
+        let tx_id = TxId::from([7; 32]);
+        for last_error in [None, Some(Box::new(Error::NodeError("poll failed".into())))] {
+            let failed = last_error.is_some();
+            let error = to_contract_error(Error::ConfirmationTimeout { tx_id, last_error });
+            assert!(matches!(error, ContractError::ConfirmationTimeout { .. }));
+            assert!(error.to_string().contains(&tx_id.to_string()));
+            assert_eq!(error.to_string().contains("poll failed"), failed);
+        }
     }
 }

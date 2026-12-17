@@ -1,11 +1,13 @@
 [package]
 name = "tronvia"
-version = "0.1.0"
+version = "0.1.1"
+exclude = ["/tools", "/.github", "/openapi"]
 edition = "2024"
 rust-version = "1.91.1"
 description = "Typed asynchronous HTTP SDK for TRON nodes and TronGrid"
 license = "MIT OR Apache-2.0"
 readme = "README.md"
+repository = "https://github.com/throgxyz/tronvia"
 
 [features]
 default = []
@@ -25,7 +27,7 @@ progenitor-client = "0.11.2"
 prost = "0.14"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+serde_json = "1.0.157"
 thiserror = "2"
 tokio = { version = "1", features = ["time"] }
 tracing = "0.1"
@@ -33,10 +35,3 @@ tracing = "0.1"
 [dev-dependencies]
 prost-types = "0.14"
 tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread"] }
-
-[build-dependencies]
-openapiv3 = "2.2.0"
-prettyplease = "0.2.37"
-progenitor = "0.11.2"
-serde_yaml = "0.9.34"
-syn = { version = "2", features = ["full"] }

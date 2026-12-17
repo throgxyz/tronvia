@@ -149,9 +149,25 @@ impl NodeReader {
         &self,
         params: TriggerSmartContract,
     ) -> Result<ConstantCallResult> {
-        let response: ConstantResponse =
-            self.post("triggerconstantcontract", trigger_json(&trigger_proto(params))).await?;
-        response.into_result()
+        self.constant_response(params).await?.into_result()
+    }
+
+    pub(crate) async fn constant_energy(&self, params: TriggerSmartContract) -> Result<i64> {
+        let response = self.constant_response(params).await?;
+        let usage = response.energy_used;
+        if let Some(reason) = response.into_result()?.revert_reason {
+            return Err(Error::NodeError(reason));
+        }
+        let energy =
+            usage.ok_or_else(|| Error::malformed("missing energy_used in constant call"))?;
+        if energy < 0 {
+            return Err(Error::malformed("negative energy_used in constant call"));
+        }
+        Ok(energy)
+    }
+
+    async fn constant_response(&self, params: TriggerSmartContract) -> Result<ConstantResponse> {
+        self.post("triggerconstantcontract", trigger_json(&trigger_proto(params))).await
     }
 
     pub(crate) async fn estimate_energy(&self, params: TriggerSmartContract) -> Result<i64> {

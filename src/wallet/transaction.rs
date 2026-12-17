@@ -324,14 +324,22 @@ impl Wallet {
                     .ok_or_else(|| Error::invalid("contract deployment requires fee_limit"))?;
                 self.deploy_contract(params.clone(), limit).await?
             }
-            Some(ContractType::AssetIssue(params)) => self.create_asset_issue(params.clone()).await?,
+            Some(ContractType::AssetIssue(params)) => {
+                self.create_asset_issue(params.clone()).await?
+            }
             Some(ContractType::ParticipateAssetIssue(params)) => {
                 self.participate_asset_issue(params.clone()).await?
             }
-            Some(ContractType::UnfreezeAsset(params)) => self.unfreeze_asset(params.clone()).await?,
+            Some(ContractType::UnfreezeAsset(params)) => {
+                self.unfreeze_asset(params.clone()).await?
+            }
             Some(ContractType::UpdateAsset(params)) => self.update_asset(params.clone()).await?,
-            Some(ContractType::CreateAccount(params)) => self.create_account(params.clone()).await?,
-            Some(ContractType::UpdateAccount(params)) => self.update_account(params.clone()).await?,
+            Some(ContractType::CreateAccount(params)) => {
+                self.create_account(params.clone()).await?
+            }
+            Some(ContractType::UpdateAccount(params)) => {
+                self.update_account(params.clone()).await?
+            }
             Some(ContractType::ProposalCreate(params)) => {
                 self.proposal_create(params.clone()).await?
             }
@@ -341,8 +349,12 @@ impl Wallet {
             Some(ContractType::ProposalDelete(params)) => {
                 self.proposal_delete(params.clone()).await?
             }
-            Some(ContractType::CreateWitness(params)) => self.create_witness(params.clone()).await?,
-            Some(ContractType::UpdateWitness(params)) => self.update_witness(params.clone()).await?,
+            Some(ContractType::CreateWitness(params)) => {
+                self.create_witness(params.clone()).await?
+            }
+            Some(ContractType::UpdateWitness(params)) => {
+                self.update_witness(params.clone()).await?
+            }
             Some(ContractType::UpdateBrokerage(params)) => {
                 self.update_brokerage(params.clone()).await?
             }

@@ -56,9 +56,8 @@ pub(super) fn preserved(kind: Wire, bytes: &[u8]) -> Result<Value> {
                 value["witness"] = permission_json(witness)?;
             }
             if !decoded.actives.is_empty() {
-                value["actives"] = json!(
-                    decoded.actives.iter().map(permission_json).collect::<Result<Vec<_>>>()?
-                );
+                value["actives"] =
+                    json!(decoded.actives.iter().map(permission_json).collect::<Result<Vec<_>>>()?);
             }
             Ok(value)
         }
@@ -404,12 +403,8 @@ impl Wallet {
         params: tron_rpc_types::ParticipateAssetIssueContract,
     ) -> Result<RawTransaction> {
         let requested = codec::participate_asset_issue_to_proto(params);
-        self.build_contract(
-            "participateassetissue",
-            requested,
-            Wire::ParticipateAssetIssueContract,
-        )
-        .await
+        self.build_contract("participateassetissue", requested, Wire::ParticipateAssetIssueContract)
+            .await
     }
 
     /// Ask the node to prepare release of frozen TRC-10 supply.

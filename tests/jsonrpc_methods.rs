@@ -121,3 +121,64 @@ async fn preserves_rpc_error_and_rejects_invalid_quantities() {
     assert!(matches!(rpc.clone().block_number().await, Err(Error::Malformed(_))));
     server.await.unwrap();
 }
+
+#[tokio::test]
+async fn block_filter_lifecycle() {
+    let mut calls = [
+        ("eth_newBlockFilter", json!([]), json!("0x1")),
+        ("eth_getFilterChanges", json!(["0x1"]), json!(["0xabc"])),
+        ("eth_uninstallFilter", json!(["0x1"]), json!(true)),
+    ]
+    .into_iter();
+    let (url, server) = support::serve(3, move |request| {
+        let (method, params, result) = calls.next().unwrap();
+        assert_eq!(request.body["method"], method);
+        assert_eq!(request.body["params"], params);
+        json!({"jsonrpc":"2.0","id":request.body["id"],"result":result})
+    })
+    .await;
+    let rpc = Client::builder(url).build().unwrap().rpc();
+    let id = rpc.new_block_filter().await.unwrap();
+    assert_eq!(rpc.get_filter_changes(&id).await.unwrap(), vec![json!("0xabc")]);
+    assert!(rpc.uninstall_filter(&id).await.unwrap());
+    server.await.unwrap();
+}
+
+rpc_case!(new_filter, "eth_newFilter", [{"fromBlock":"latest"}], "0x5", new_filter(&json!({"fromBlock":"latest"})), |_response| "0x5");
+rpc_case!(filter_logs, "eth_getFilterLogs", ["0x5"], [], get_filter_logs("0x5"), |response| {
+    response.as_array().unwrap().clone()
+});
+rpc_case!(logs, "eth_getLogs", [{}], [{"data":"0xaa"}], get_logs(&json!({})), |response| response.as_array().unwrap().clone());
+
+#[tokio::test]
+async fn typed_filters_decode_blocks_and_logs() {
+    use tronvia::jsonrpc::LogFilter;
+    let log = json!({"address":"0x11","topics":["0x22"],"data":"0xaa","removed":false,"blockNumber":"0xf"});
+    let mut calls = [
+        ("eth_newBlockFilter", json!([]), json!("0x1")),
+        ("eth_getFilterChanges", json!(["0x1"]), json!(["0xabc"])),
+        ("eth_newFilter", json!([{"fromBlock":"latest"}]), json!("0x2")),
+        ("eth_getFilterChanges", json!(["0x2"]), json!([log])),
+        ("eth_getFilterLogs", json!(["0x2"]), json!([log])),
+        ("eth_getLogs", json!([{"fromBlock":"latest"}]), json!([log])),
+    ]
+    .into_iter();
+    let (url, server) = support::serve(6, move |request| {
+        let (method, params, result) = calls.next().unwrap();
+        assert_eq!(request.body["method"], method);
+        assert_eq!(request.body["params"], params);
+        json!({"jsonrpc":"2.0","id":request.body["id"],"result":result})
+    })
+    .await;
+    let rpc = Client::builder(url).build().unwrap().rpc();
+    let blocks = rpc.install_block_filter().await.unwrap();
+    assert_eq!(rpc.filter_changes(&blocks).await.unwrap(), ["0xabc"]);
+    let mut filter = LogFilter::default();
+    filter.from_block = Some("latest".into());
+    let logs = rpc.install_log_filter(&filter).await.unwrap();
+    let changes = rpc.filter_changes(&logs).await.unwrap();
+    assert_eq!(changes[0].data, "0xaa");
+    assert_eq!(rpc.filter_logs(&logs).await.unwrap(), changes);
+    assert_eq!(rpc.logs(&filter).await.unwrap(), changes);
+    server.await.unwrap();
+}

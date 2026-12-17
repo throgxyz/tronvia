@@ -12,14 +12,43 @@ jobs:
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    strategy:
+      matrix:
+        rust: ["1.91.1", stable]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772
         with:
-          toolchain: "1.91.1"
+          toolchain: ${{ matrix.rust }}
       - name: Test default features
         run: cargo test --locked
       - name: Test all features
         run: cargo test --locked --all-features
+
+      - run: cargo check --locked --features contracts
+      - run: cargo check --locked --features jsonrpc
+
+  quality:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772
+        with:
+          toolchain: stable
+          components: clippy
+      - run: cargo clippy --locked --all-features --all-targets -- -D warnings
+      - run: cargo doc --locked --all-features --no-deps
+        env:
+          RUSTDOCFLAGS: -D warnings
+      - name: Verify generated TronGrid client
+        run: |
+          sh tools/generate.sh
+          git diff --exit-code -- src/trongrid/api.rs
+      - run: cargo package --locked
+      - run: rustup toolchain install nightly-2026-08-11 --profile minimal --component rustfmt
+      - run: cargo +nightly-2026-08-11 fmt --all -- --check

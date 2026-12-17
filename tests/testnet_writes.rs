@@ -74,6 +74,7 @@ impl Nile {
             sender.balance().as_sun() >= minimum_balance_sun,
             "fund the sender with at least {minimum_balance_sun} Nile sun"
         );
+        eprintln!("Nile genesis verified, sender balance {} sun", sender.balance().as_sun());
         (wallet.with_signer(signer), recipient)
     }
 
@@ -99,6 +100,11 @@ impl Nile {
             .check(label, self.client.wallet().get_transaction_by_id(id).await)
             .expect("solidified transaction missing from FullNode");
         assert_eq!(included.tx_id(), id, "{label}");
+        eprintln!(
+            "{label} solidified: energy {}, fee {} sun",
+            receipt.energy_usage_total(),
+            receipt.fee.as_sun()
+        );
         receipt
     }
 }
@@ -143,18 +149,30 @@ async fn nile_builds_signs_broadcasts_and_confirms_trx_and_contract_calls() {
     let pending = nile.check("send fixture deployment", signing.send_transaction(deployment).await);
     let deployed = nile.confirm("fixture deployment", pending).await;
     let contract = deployed.contract_address.expect("deployment receipt should contain an address");
-    let call = TransactionRequest::default()
-        .with_contract(ContractType::TriggerSmartContract(TriggerSmartContract {
+    let call = TransactionRequest::default().with_contract(ContractType::TriggerSmartContract(
+        TriggerSmartContract {
             owner_address: owner,
             contract_address: contract,
             call_value: Trx::ZERO,
             data: Bytes::from_static(&[0x01, 0x02, 0x03, 0x04]),
             call_token_value: Trc10Amount::ZERO,
             token_id: 0,
-        }))
-        .with_fee_limit(Trx::from_sun(CALL_FEE_LIMIT_SUN).unwrap());
+        },
+    ));
+    let estimated =
+        nile.check("automatic fixture fee", signing.build_transaction(call.clone()).await);
+    let limit = estimated.details().unwrap().fee_limit;
+    assert!((1..=CALL_FEE_LIMIT_SUN).contains(&limit.as_sun()), "unexpected fee cap {limit:?}");
+    let quote = nile.check("fixture preflight", wallet.preflight(&estimated, 1).await);
+    eprintln!(
+        "fixture estimated energy {}, automatic cap {} sun",
+        quote.energy_required,
+        limit.as_sun()
+    );
+    let call = call.with_fee_limit(limit);
     let pending = nile.check("send fixture call", signing.send_transaction(call).await);
     let called = nile.confirm("fixture call", pending).await;
+    assert_eq!(called.energy_usage_total() as u64, quote.energy_required, "fixed fixture energy");
     let mut word = [0; 32];
     word[31] = 42;
     assert_eq!(called.return_data.first().map(|data| data.as_ref()), Some(word.as_slice()));

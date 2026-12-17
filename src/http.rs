@@ -73,10 +73,6 @@ impl JsonClient {
         self.base_url.as_str().trim_end_matches('/').to_string()
     }
 
-    pub(crate) fn read_retries(&self) -> u8 {
-        self.read_retries
-    }
-
     fn url(&self, path: &str) -> Result<Url> {
         self.base_url.join(path).map_err(Error::invalid)
     }
@@ -87,9 +83,18 @@ impl JsonClient {
         query: &impl Serialize,
     ) -> Result<T> {
         let url = self.url(path)?;
+        let value =
+            self.retry_get(|| Self::send(self.client.get(url.clone()).query(query))).await?;
+        serde_json::from_value(value).map_err(Error::malformed)
+    }
+
+    pub(crate) async fn retry_get<T, F: Future<Output = Result<T>>>(
+        &self,
+        mut make: impl FnMut() -> F,
+    ) -> Result<T> {
         for attempt in 0..=self.read_retries {
-            match Self::send(self.client.get(url.clone()).query(query)).await {
-                Ok(value) => return serde_json::from_value(value).map_err(Error::malformed),
+            match make().await {
+                Ok(value) => return Ok(value),
                 Err(error) if attempt < self.read_retries && error.is_retryable() => {
                     let backoff = Duration::from_millis(100 * (1_u64 << attempt.min(6)));
                     let delay = match error {
@@ -115,12 +120,7 @@ impl JsonClient {
         let response = request.send().await.map_err(request_error)?;
         let status = response.status();
         if !status.is_success() {
-            let retry_after = response
-                .headers()
-                .get(RETRY_AFTER)
-                .and_then(|value| value.to_str().ok())
-                .and_then(|value| value.parse::<u64>().ok())
-                .map(Duration::from_secs);
+            let retry_after = retry_delay(response.headers());
             return Err(Error::Http { status, retry_after });
         }
 
@@ -137,4 +137,12 @@ pub(crate) fn request_error(err: reqwest::Error) -> Error {
     } else {
         Error::Request(err)
     }
+}
+
+pub(crate) fn retry_delay(headers: &HeaderMap) -> Option<Duration> {
+    headers
+        .get(RETRY_AFTER)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.parse::<u64>().ok())
+        .map(Duration::from_secs)
 }

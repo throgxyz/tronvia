@@ -35,6 +35,12 @@ impl PriceSchedule {
             if timestamp_ms < 0 || price_sun < 0 {
                 return Err(Error::malformed("negative price schedule value"));
             }
+            if points
+                .last()
+                .is_some_and(|previous: &PricePoint| previous.timestamp_ms > timestamp_ms)
+            {
+                return Err(Error::malformed("price timestamps must not decrease"));
+            }
             points.push(PricePoint { timestamp_ms, price_sun });
         }
         Ok(Self { points })
@@ -49,6 +55,9 @@ mod tests {
     fn parses_successive_prices_in_sun() {
         let schedule = PriceSchedule::parse("0:1,100:2").unwrap();
         assert_eq!(schedule.points.len(), 2);
+        assert!(PriceSchedule::parse("10:1,9:2").is_err());
+        let same = PriceSchedule::parse("10:1,10:2").unwrap();
+        assert_eq!(same.points.iter().map(|p| p.price_sun).collect::<Vec<_>>(), [1, 2]);
         assert_eq!(schedule.points[0].timestamp_ms, 0);
         assert_eq!(schedule.points[0].price_sun, 1);
         assert_eq!(schedule.points[1].timestamp_ms, 100);

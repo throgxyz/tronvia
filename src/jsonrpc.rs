@@ -1,10 +1,12 @@
 //! Ethereum-compatible JSON-RPC on TRON HTTP endpoints.
 
+mod filters;
 use std::sync::{
     Arc,
     atomic::{AtomicU64, Ordering},
 };
 
+pub use filters::{FilterId, LogFilter, RpcLog};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 
@@ -212,8 +214,7 @@ impl JsonRpc {
     }
 
     /// Install a log filter and return its id.
-    #[expect(dead_code)]
-    pub(crate) async fn new_filter(&self, filter: &Value) -> Result<String> {
+    pub async fn new_filter(&self, filter: &Value) -> Result<String> {
         self.call("eth_newFilter", json!([filter])).await
     }
 
@@ -228,20 +229,17 @@ impl JsonRpc {
     }
 
     /// Read changes since the last poll of a filter.
-    #[expect(dead_code)]
-    pub(crate) async fn get_filter_changes(&self, id: &str) -> Result<Vec<Value>> {
+    pub async fn get_filter_changes(&self, id: &str) -> Result<Vec<Value>> {
         self.call("eth_getFilterChanges", json!([id])).await
     }
 
     /// Read logs retained by a filter.
-    #[expect(dead_code)]
-    pub(crate) async fn get_filter_logs(&self, id: &str) -> Result<Vec<Value>> {
+    pub async fn get_filter_logs(&self, id: &str) -> Result<Vec<Value>> {
         self.call("eth_getFilterLogs", json!([id])).await
     }
 
     /// Read logs matching a filter object.
-    #[expect(dead_code)]
-    pub(crate) async fn get_logs(&self, filter: &Value) -> Result<Vec<Value>> {
+    pub async fn get_logs(&self, filter: &Value) -> Result<Vec<Value>> {
         self.call("eth_getLogs", json!([filter])).await
     }
 

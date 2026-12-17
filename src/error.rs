@@ -32,6 +32,15 @@ pub enum Error {
     /// The requested operation is unsupported by the client or node.
     #[error("unsupported operation: {0}")]
     Unsupported(String),
+    /// Both the dedicated estimator and constant call failed.
+    #[error("energy estimation failed ({estimator}), constant call failed ({source})")]
+    EnergyEstimation {
+        /// Original failure of the dedicated estimator.
+        estimator: Box<Self>,
+        /// Failure of the fallback simulation.
+        #[source]
+        source: Box<Self>,
+    },
     /// Broadcast may have reached the node. The transaction should be looked up by ID.
     #[error("broadcast of {tx_id} was not acknowledged: {source}")]
     BroadcastUnconfirmed {
@@ -78,6 +87,7 @@ impl Error {
     pub const fn status_code(&self) -> Option<StatusCode> {
         match self {
             Self::Http { status, .. } => Some(*status),
+            Self::EnergyEstimation { source, .. } => source.status_code(),
             _ => None,
         }
     }
@@ -88,6 +98,7 @@ impl Error {
             Self::Http { status, .. } => {
                 matches!(status.as_u16(), 408 | 429 | 500 | 502 | 503 | 504)
             }
+            Self::EnergyEstimation { source, .. } => source.is_retryable(),
             Self::Request(error) => error.is_connect() || error.is_timeout() || error.is_body(),
             _ => false,
         }

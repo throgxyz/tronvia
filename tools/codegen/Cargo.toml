@@ -1,0 +1,14 @@
+[package]
+name = "tronvia-codegen"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.91.1"
+publish = false
+license = "MIT OR Apache-2.0"
+
+[dependencies]
+openapiv3 = "2.2.0"
+prettyplease = "0.2.37"
+progenitor = { version = "=0.11.2", default-features = false }
+serde_yaml = "0.9.34"
+syn = { version = "2", features = ["full"] }

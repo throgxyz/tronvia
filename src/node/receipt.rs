@@ -62,7 +62,10 @@ impl ReceiptJson {
             self.receipt.into(),
         );
         info.return_data = self.return_data.into_iter().map(Bytes::from).collect();
-        info.contract_address = Address::from_slice(&self.contract_address).ok();
+        if !self.contract_address.is_empty() {
+            info.contract_address =
+                Some(Address::from_slice(&self.contract_address).map_err(Error::malformed)?);
+        }
         info.revert_reason =
             (!self.message.is_empty()).then(|| String::from_utf8_lossy(&self.message).into_owned());
         info.logs = self.log.into_iter().map(ReceiptLog::into_log).collect::<Result<_>>()?;
@@ -121,17 +124,12 @@ impl ReceiptLog {
         let topics = self
             .topics
             .into_iter()
-            .map(|topic| match <[u8; 32]>::try_from(topic.as_slice()) {
-                Ok(bytes) => B256::from(bytes),
-                Err(_) => {
-                    tracing::warn!(
-                        len = topic.len(),
-                        "unexpected log topic length, substituting B256::ZERO"
-                    );
-                    B256::ZERO
-                }
+            .map(|topic| {
+                <[u8; 32]>::try_from(topic)
+                    .map(B256::from)
+                    .map_err(|_| Error::malformed("expected 32-byte log topic"))
             })
-            .collect();
+            .collect::<Result<Vec<_>>>()?;
         Ok(Log::new_unchecked(address, topics, self.data))
     }
 }

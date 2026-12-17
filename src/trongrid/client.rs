@@ -1,8 +1,7 @@
-use std::{collections::HashSet, future::Future, num::NonZeroU64, time::Duration};
+use std::{collections::HashSet, future::Future, num::NonZeroU64};
 
-use futures::{Stream, stream};
+use futures::{Stream, TryFutureExt, stream};
 use progenitor_client::ResponseValue;
-use reqwest::header::RETRY_AFTER;
 use tron_primitives::{Address, TxId};
 
 use super::{
@@ -17,7 +16,7 @@ use super::{
 };
 use crate::{
     Error, Result,
-    http::{JsonClient, request_error},
+    http::{JsonClient, request_error, retry_delay},
 };
 
 /// Client for a TronGrid v1 indexer or a compatible endpoint.
@@ -388,29 +387,8 @@ impl TronGridClient {
             Future<Output = std::result::Result<ResponseValue<Page>, progenitor_client::Error<()>>>,
         Make: FnMut() -> Fut,
     {
-        let retries = self.http.read_retries();
-        for attempt in 0..=retries {
-            match make().await {
-                Ok(response) => return convert::page(response.into_inner()),
-                Err(error) if attempt < retries => {
-                    let error = map_generated(error);
-                    if !error.is_retryable() {
-                        return Err(error);
-                    }
-                    let backoff = Duration::from_millis(100 * (1_u64 << attempt.min(6)));
-                    let delay = match error {
-                        Error::Http { retry_after: Some(delay), .. } => delay.max(backoff),
-                        _ => backoff,
-                    };
-                    if delay > Duration::from_secs(10) {
-                        return Err(error);
-                    }
-                    tokio::time::sleep(delay).await;
-                }
-                Err(error) => return Err(map_generated(error)),
-            }
-        }
-        unreachable!("the last read attempt returns a result")
+        let response = self.http.retry_get(|| make().map_err(map_generated)).await?;
+        convert::page(response.into_inner())
     }
 }
 
@@ -427,15 +405,10 @@ fn map_generated(error: progenitor_client::Error<()>) -> Error {
         progenitor_client::Error::InvalidRequest(message)
         | progenitor_client::Error::Custom(message) => Error::invalid(message),
         progenitor_client::Error::ErrorResponse(response) => {
-            Error::Http { status: response.status(), retry_after: None }
+            Error::Http { status: response.status(), retry_after: retry_delay(response.headers()) }
         }
         progenitor_client::Error::UnexpectedResponse(response) => {
-            let retry_after = response
-                .headers()
-                .get(RETRY_AFTER)
-                .and_then(|value| value.to_str().ok())
-                .and_then(|value| value.parse::<u64>().ok())
-                .map(Duration::from_secs);
+            let retry_after = retry_delay(response.headers());
             Error::Http { status: response.status(), retry_after }
         }
     }

@@ -39,6 +39,8 @@ pub struct ResourcePreflight {
     pub activation_fee: Trx,
     /// Fee for a nonempty memo.
     pub memo_fee: Trx,
+    /// Flat fee for transactions with more than one signature.
+    pub multi_sign_fee: Trx,
     /// Total estimated TRX charged as fees.
     pub total_burn: Trx,
     /// Additional TRX needed to cover the amount sent and the estimated fees.
@@ -171,19 +173,16 @@ pub(super) async fn preflight(
     let energy_available = remaining(resources.energy_limit, resources.energy_used, "energy")?;
     let caller_energy_required = energy_required - deployer_energy_contribution;
     let energy_shortfall = caller_energy_required.saturating_sub(energy_available);
-    let energy_price = if caller_energy_required == 0 {
-        0
-    } else {
-        let price = parameter(&parameters, "getEnergyFee")?;
-        // java-tron uses SUN_PER_ENERGY when the dynamic price is zero.
-        if price == 0 { 100 } else { price }
-    };
+    let energy_price = if caller_energy_required == 0 { 0 } else { energy_price(&parameters)? };
     let energy_fee = multiply(energy_shortfall, energy_price)?;
     let fee_limit_exceeded = multiply(caller_energy_required, energy_price)?
         > nonnegative(raw.fee_limit.as_sun(), "fee_limit")?;
     let memo_fee = if raw.memo.is_empty() { 0 } else { parameter(&parameters, "getMemoFee")? };
-    let total_burn =
-        [bandwidth_fee, energy_fee, activation_fee, memo_fee].into_iter().try_fold(0, add)?;
+    let multi_sign_fee =
+        if signature_count > 1 { parameter(&parameters, "getMultiSignFee")? } else { 0 };
+    let total_burn = [bandwidth_fee, energy_fee, activation_fee, memo_fee, multi_sign_fee]
+        .into_iter()
+        .try_fold(0, add)?;
     let required_balance = add(amount, total_burn)?;
     let balance = nonnegative(sender.balance().as_sun(), "account balance")?;
 
@@ -199,6 +198,7 @@ pub(super) async fn preflight(
         energy_fee: trx(energy_fee)?,
         activation_fee: trx(activation_fee)?,
         memo_fee: trx(memo_fee)?,
+        multi_sign_fee: trx(multi_sign_fee)?,
         total_burn: trx(total_burn)?,
         trx_balance_shortfall: trx(required_balance.saturating_sub(balance))?,
         fee_limit_exceeded,
@@ -235,4 +235,10 @@ fn trx(sun: u64) -> Result<Trx> {
     let sun =
         i64::try_from(sun).map_err(|_| malformed("estimated TRX exceeds the supported range"))?;
     Trx::from_sun(sun).map_err(Error::invalid)
+}
+
+pub(crate) fn energy_price(parameters: &HashMap<String, i64>) -> Result<u64> {
+    let price = parameter(parameters, "getEnergyFee")?;
+    // java-tron uses SUN_PER_ENERGY when the dynamic price is zero.
+    Ok(if price == 0 { 100 } else { price })
 }
