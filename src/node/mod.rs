@@ -9,6 +9,8 @@ mod receipt;
 pub(crate) mod transaction;
 pub(crate) mod wire;
 
+use std::collections::HashSet;
+
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use tron_primitives::{Address, TxId};
@@ -135,12 +137,15 @@ impl NodeReader {
         }
         let receipts: Vec<ReceiptJson> =
             serde_json::from_value(response).map_err(Error::malformed)?;
+        let mut seen = HashSet::with_capacity(receipts.len());
         receipts
             .into_iter()
             .map(|receipt| {
-                receipt
-                    .into_block_receipt(number)
-                    .map(|info| info.with_confirmation(self.kind.receipt_confirmation()))
+                let info = receipt.into_block_receipt(number)?;
+                if !seen.insert(info.tx_id) {
+                    return Err(Error::malformed("duplicate transaction ID in block receipts"));
+                }
+                Ok(info.with_confirmation(self.kind.receipt_confirmation()))
             })
             .collect()
     }
@@ -149,9 +154,25 @@ impl NodeReader {
         &self,
         params: TriggerSmartContract,
     ) -> Result<ConstantCallResult> {
-        let response: ConstantResponse =
-            self.post("triggerconstantcontract", trigger_json(&trigger_proto(params))).await?;
-        response.into_result()
+        self.constant_response(params).await?.into_result()
+    }
+
+    pub(crate) async fn constant_energy(&self, params: TriggerSmartContract) -> Result<i64> {
+        let response = self.constant_response(params).await?;
+        let usage = response.energy_used;
+        if let Some(reason) = response.into_result()?.revert_reason {
+            return Err(Error::NodeError(reason));
+        }
+        let energy =
+            usage.ok_or_else(|| Error::malformed("missing energy_used in constant call"))?;
+        if energy < 0 {
+            return Err(Error::malformed("negative energy_used in constant call"));
+        }
+        Ok(energy)
+    }
+
+    async fn constant_response(&self, params: TriggerSmartContract) -> Result<ConstantResponse> {
+        self.post("triggerconstantcontract", trigger_json(&trigger_proto(params))).await
     }
 
     pub(crate) async fn estimate_energy(&self, params: TriggerSmartContract) -> Result<i64> {

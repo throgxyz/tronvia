@@ -1,4 +1,7 @@
-use std::{net::IpAddr, time::Duration};
+use std::{
+    net::IpAddr,
+    time::{Duration, SystemTime},
+};
 
 use reqwest::{
     Client, RequestBuilder, Url,
@@ -73,10 +76,6 @@ impl JsonClient {
         self.base_url.as_str().trim_end_matches('/').to_string()
     }
 
-    pub(crate) fn read_retries(&self) -> u8 {
-        self.read_retries
-    }
-
     fn url(&self, path: &str) -> Result<Url> {
         self.base_url.join(path).map_err(Error::invalid)
     }
@@ -87,9 +86,18 @@ impl JsonClient {
         query: &impl Serialize,
     ) -> Result<T> {
         let url = self.url(path)?;
+        let value =
+            self.retry_get(|| Self::send(self.client.get(url.clone()).query(query))).await?;
+        serde_json::from_value(value).map_err(Error::malformed)
+    }
+
+    pub(crate) async fn retry_get<T, F: Future<Output = Result<T>>>(
+        &self,
+        mut make: impl FnMut() -> F,
+    ) -> Result<T> {
         for attempt in 0..=self.read_retries {
-            match Self::send(self.client.get(url.clone()).query(query)).await {
-                Ok(value) => return serde_json::from_value(value).map_err(Error::malformed),
+            match make().await {
+                Ok(value) => return Ok(value),
                 Err(error) if attempt < self.read_retries && error.is_retryable() => {
                     let backoff = Duration::from_millis(100 * (1_u64 << attempt.min(6)));
                     let delay = match error {
@@ -115,12 +123,7 @@ impl JsonClient {
         let response = request.send().await.map_err(request_error)?;
         let status = response.status();
         if !status.is_success() {
-            let retry_after = response
-                .headers()
-                .get(RETRY_AFTER)
-                .and_then(|value| value.to_str().ok())
-                .and_then(|value| value.parse::<u64>().ok())
-                .map(Duration::from_secs);
+            let retry_after = retry_delay(response.headers());
             return Err(Error::Http { status, retry_after });
         }
 
@@ -136,5 +139,33 @@ pub(crate) fn request_error(err: reqwest::Error) -> Error {
         Error::invalid(err)
     } else {
         Error::Request(err)
+    }
+}
+
+pub(crate) fn retry_delay(headers: &HeaderMap) -> Option<Duration> {
+    let value = headers.get(RETRY_AFTER)?.to_str().ok()?;
+    parse_retry_delay(value, SystemTime::now())
+}
+
+fn parse_retry_delay(value: &str, now: SystemTime) -> Option<Duration> {
+    if let Ok(seconds) = value.parse::<u64>() {
+        return Some(Duration::from_secs(seconds));
+    }
+    let deadline = httpdate::parse_http_date(value).ok()?;
+    Some(deadline.duration_since(now).unwrap_or_default())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn retry_after_accepts_seconds_and_absolute_dates() {
+        let now = SystemTime::UNIX_EPOCH + Duration::from_secs(10);
+        for value in ["20", "Thu, 01 Jan 1970 00:00:30 GMT"] {
+            assert_eq!(parse_retry_delay(value, now), Some(Duration::from_secs(20)));
+        }
+        assert_eq!(parse_retry_delay("Thu, 01 Jan 1970 00:00:01 GMT", now), Some(Duration::ZERO));
+        assert_eq!(parse_retry_delay("invalid", now), None);
     }
 }

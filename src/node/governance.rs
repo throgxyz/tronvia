@@ -129,12 +129,10 @@ impl NodeReader {
         nodes_from(serde_json::from_value(value).map_err(Error::malformed)?)
     }
 
-    #[expect(dead_code)]
     pub(crate) async fn metrics(&self) -> Result<Value> {
         super::check_response(self.client.get("monitor/getstatsinfo", &json!({})).await?)
     }
 
-    #[expect(dead_code)]
     pub(crate) async fn get_block_balance(&self, number: i64, hash: B256) -> Result<Value> {
         self.json(
             "getblockbalance",

@@ -11,6 +11,19 @@ use tron_signer::TronSigner;
 
 use crate::{Error, Result, node::NodeReader, solidity::Solidity, wallet::Wallet};
 
+fn estimator_unavailable(error: &Error) -> bool {
+    match error {
+        Error::Http { status, .. } => matches!(status.as_u16(), 404 | 405 | 501),
+        Error::Unsupported(_) => true,
+        Error::NodeError(message) => {
+            let text = message.to_ascii_lowercase();
+            text.contains("this node does not support estimate energy")
+                || text.contains("this node does not support estimateenergy")
+        }
+        _ => false,
+    }
+}
+
 impl Wallet {
     /// Attach a signer that can build, sign, and broadcast transactions this wallet can construct.
     pub fn with_signer(&self, signer: impl TronSigner + Send + Sync + 'static) -> SigningWallet {
@@ -75,25 +88,29 @@ impl SigningWallet {
     async fn estimated_fee_limit(&self, params: &TriggerSmartContract) -> Result<Trx> {
         let energy = match self.wallet.estimate_energy(params.clone()).await {
             Ok(energy) => energy,
-            Err(_) => self.wallet.estimate_energy_via_constant_call(params.clone()).await?,
+            Err(estimator) if estimator_unavailable(&estimator) => {
+                self.wallet.estimate_energy_via_constant_call(params.clone()).await.map_err(
+                    |source| Error::EnergyEstimation {
+                        estimator: Box::new(estimator),
+                        source: Box::new(source),
+                    },
+                )?
+            }
+            Err(error) => return Err(error),
         };
         let parameters = self.wallet.get_chain_parameters().await?;
-        let price = parameters
-            .get("getEnergyFee")
-            .copied()
-            .ok_or_else(|| Error::malformed("missing getEnergyFee chain parameter"))?;
-        if price < 0 {
-            return Err(Error::malformed("negative getEnergyFee chain parameter"));
-        }
-        let price = if price == 0 { 100 } else { price };
-        // Leave a 20% margin for state changes between estimation and execution.
-        let fee = i128::from(energy)
-            .checked_mul(i128::from(price))
-            .and_then(|sun| sun.checked_mul(120))
-            .and_then(|sun| i64::try_from(sun / 100 + i128::from(sun % 100 != 0)).ok())
-            .ok_or_else(|| Error::malformed("estimated fee exceeds the supported range"))?;
-        Trx::from_sun(fee).map_err(Error::invalid)
+        fee_with_margin(energy, crate::wallet::preflight::energy_price(&parameters)?)
     }
+}
+
+fn fee_with_margin(energy: i64, price: u64) -> Result<Trx> {
+    // Leave a 20% margin for state changes between estimation and execution.
+    let fee = i128::from(energy)
+        .checked_mul(i128::from(price))
+        .and_then(|sun| sun.checked_mul(120))
+        .and_then(|sun| i64::try_from(sun / 100 + i128::from(sun % 100 != 0)).ok())
+        .ok_or_else(|| Error::malformed("estimated fee exceeds the supported range"))?;
+    Trx::from_sun(fee).map_err(Error::invalid)
 }
 
 /// A successfully broadcast transaction that can be tracked by its ID.
@@ -120,7 +137,8 @@ impl PendingTransaction {
         self.tx_id
     }
 
-    /// Set the polling interval.
+    /// Set the minimum polling interval. A longer HTTP Retry-After delay
+    /// is honored within the total confirmation timeout.
     pub fn with_poll_interval(mut self, interval: Duration) -> Self {
         self.interval = interval.max(Duration::from_millis(1));
         self
@@ -146,20 +164,45 @@ impl PendingTransaction {
         let mut last_error = None;
         let polling = async {
             loop {
+                let mut delay = self.interval;
                 match node.get_transaction_info(self.tx_id).await {
                     Ok(Some(receipt)) => return Ok(receipt),
                     Ok(None) => {}
                     Err(error) if error.is_retryable() => {
+                        if let Error::Http { retry_after: Some(retry_after), .. } = &error {
+                            delay = delay.max(*retry_after);
+                        }
                         last_error = Some(Box::new(error));
                     }
                     Err(error) => return Err(error),
                 }
-                tokio::time::sleep(self.interval).await;
+                tokio::time::sleep(delay.min(self.timeout)).await;
             }
         };
         match tokio::time::timeout(self.timeout, polling).await {
             Ok(result) => result,
             Err(_) => Err(Error::ConfirmationTimeout { tx_id: self.tx_id, last_error }),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fee_margin_rounds_up_and_rejects_overflow() {
+        assert_eq!(fee_with_margin(1, 1).unwrap().as_sun(), 2);
+        assert_eq!(fee_with_margin(100, 10).unwrap().as_sun(), 1200);
+        assert_eq!(fee_with_margin(0, 100).unwrap().as_sun(), 0);
+        assert!(fee_with_margin(i64::MAX, i64::MAX as u64).is_err());
+    }
+
+    #[test]
+    fn fallback_requires_an_unavailable_estimator() {
+        assert!(estimator_unavailable(&Error::NodeError(
+            "this node does not support estimate energy".into()
+        )));
+        assert!(!estimator_unavailable(&Error::NodeError("execution reverted".into())));
     }
 }

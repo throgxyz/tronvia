@@ -41,6 +41,11 @@ impl ReceiptJson {
         if requested.is_some_and(|requested| requested != id) {
             return Err(Error::malformed("node returned a different receipt id"));
         }
+        // Proto defaults permit omitted success and zero fees, but genesis
+        // has no transaction receipts. An ID alone cannot prove inclusion.
+        if self.block_number <= 0 || self.block_timestamp < 0 {
+            return Err(Error::malformed("invalid receipt block height or timestamp"));
+        }
         let status = match self.result.as_deref() {
             None | Some("SUCESS" | "SUCCESS") => TxStatus::Success,
             Some("FAILED") => TxStatus::Failed,
@@ -58,11 +63,11 @@ impl ReceiptJson {
             self.block_timestamp,
             status,
             ContractResult::from_code(contract_result),
-            Trx::from_sun_unchecked(self.fee),
-            self.receipt.into(),
+            Trx::from_sun(self.fee).map_err(Error::malformed)?,
+            self.receipt.try_into()?,
         );
         info.return_data = self.return_data.into_iter().map(Bytes::from).collect();
-        info.contract_address = Address::from_slice(&self.contract_address).ok();
+        info.contract_address = optional_address(&self.contract_address)?;
         info.revert_reason =
             (!self.message.is_empty()).then(|| String::from_utf8_lossy(&self.message).into_owned());
         info.logs = self.log.into_iter().map(ReceiptLog::into_log).collect::<Result<_>>()?;
@@ -73,6 +78,13 @@ impl ReceiptJson {
             .collect::<Result<_>>()?;
         Ok(info)
     }
+}
+
+fn optional_address(bytes: &[u8]) -> Result<Option<Address>> {
+    if bytes.is_empty() {
+        return Ok(None);
+    }
+    Address::from_slice(bytes).map(Some).map_err(Error::malformed)
 }
 
 #[derive(Default, Deserialize)]
@@ -88,17 +100,27 @@ struct ReceiptResources {
     result: Option<String>,
 }
 
-impl From<ReceiptResources> for ResourceReceipt {
-    fn from(json: ReceiptResources) -> Self {
+impl TryFrom<ReceiptResources> for ResourceReceipt {
+    type Error = Error;
+
+    fn try_from(json: ReceiptResources) -> Result<Self> {
+        if json.energy_usage < 0
+            || json.origin_energy_usage < 0
+            || json.energy_usage_total < 0
+            || json.net_usage < 0
+            || json.energy_penalty_total < 0
+        {
+            return Err(Error::malformed("negative receipt resource usage"));
+        }
         let mut receipt = Self::default();
         receipt.energy_usage = json.energy_usage;
-        receipt.energy_fee = Trx::from_sun_unchecked(json.energy_fee);
+        receipt.energy_fee = Trx::from_sun(json.energy_fee).map_err(Error::malformed)?;
         receipt.origin_energy_usage = json.origin_energy_usage;
         receipt.energy_usage_total = json.energy_usage_total;
         receipt.net_usage = json.net_usage;
-        receipt.net_fee = Trx::from_sun_unchecked(json.net_fee);
+        receipt.net_fee = Trx::from_sun(json.net_fee).map_err(Error::malformed)?;
         receipt.energy_penalty_total = json.energy_penalty_total;
-        receipt
+        Ok(receipt)
     }
 }
 
@@ -121,17 +143,12 @@ impl ReceiptLog {
         let topics = self
             .topics
             .into_iter()
-            .map(|topic| match <[u8; 32]>::try_from(topic.as_slice()) {
-                Ok(bytes) => B256::from(bytes),
-                Err(_) => {
-                    tracing::warn!(
-                        len = topic.len(),
-                        "unexpected log topic length, substituting B256::ZERO"
-                    );
-                    B256::ZERO
-                }
+            .map(|topic| {
+                <[u8; 32]>::try_from(topic)
+                    .map(B256::from)
+                    .map_err(|_| Error::malformed("expected 32-byte log topic"))
             })
-            .collect();
+            .collect::<Result<Vec<_>>>()?;
         Ok(Log::new_unchecked(address, topics, self.data))
     }
 }
@@ -161,8 +178,8 @@ impl InternalTransactionJson {
             .try_into()
             .map_err(|_| Error::malformed("bad internal transaction hash length"))?;
         let mut transaction = InternalTransaction::new(TxId::from(hash));
-        transaction.caller_address = Address::from_slice(&self.caller_address).ok();
-        transaction.transfer_to_address = Address::from_slice(&self.transfer_to_address).ok();
+        transaction.caller_address = optional_address(&self.caller_address)?;
+        transaction.transfer_to_address = optional_address(&self.transfer_to_address)?;
         transaction.call_values = self
             .call_value_info
             .into_iter()

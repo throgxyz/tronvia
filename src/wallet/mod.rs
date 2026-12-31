@@ -1,8 +1,13 @@
 //! FullNode wallet HTTP API and transaction construction.
 
+mod abi;
 mod blocks;
+mod broadcast;
 mod contracts;
 mod create;
+mod diagnostics;
+mod envelope;
+mod parameters;
 pub(crate) mod preflight;
 mod queries;
 mod reads;
@@ -12,10 +17,11 @@ mod wire;
 
 use std::collections::HashMap;
 
+pub use diagnostics::{BalanceOperation, BlockBalanceTrace, NodeMetrics, TransactionBalanceTrace};
 pub use queries::AddressValidity;
-pub use shielded::{ExpandedSpendingKey, ShieldedAddress, ShieldedPaymentAddress};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
+pub use shielded::{ExpandedSpendingKey, ShieldedAddress, ShieldedPaymentAddress};
 use tron_primitives::Address;
 use tron_rpc_types::{
     AccountInfo, AccountResource, ConstantCallResult, RawTransaction, TriggerSmartContract,
@@ -88,14 +94,7 @@ impl Wallet {
         &self,
         params: TriggerSmartContract,
     ) -> Result<i64> {
-        let call = self.trigger_constant_contract(params).await?;
-        if let Some(reason) = call.revert_reason {
-            return Err(Error::NodeError(reason));
-        }
-        if call.energy_used < 0 {
-            return Err(Error::malformed("negative energy_used in constant call"));
-        }
-        Ok(call.energy_used)
+        self.node.constant_energy(params).await
     }
 
     /// Use the node's dedicated Energy estimator, when enabled.

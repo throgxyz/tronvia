@@ -1,4 +1,4 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")/.."
-cargo build --all-features
+cargo run --locked --manifest-path tools/codegen/Cargo.toml

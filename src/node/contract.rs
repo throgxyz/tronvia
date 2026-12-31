@@ -43,20 +43,70 @@ pub(super) struct ConstantResponse {
     #[serde(default, deserialize_with = "hex_list")]
     pub constant_result: Vec<Vec<u8>>,
     #[serde(default)]
-    pub energy_used: i64,
+    pub energy_used: Option<i64>,
+    #[serde(default)]
+    transaction: ConstantTransaction,
+}
+
+#[derive(Default, Deserialize)]
+struct ConstantTransaction {
+    #[serde(default)]
+    ret: Vec<ExecutionStatus>,
+}
+
+#[derive(Deserialize)]
+struct ExecutionStatus {
+    ret: Option<String>,
+    #[serde(rename = "contractRet")]
+    contract_ret: Option<String>,
+}
+
+impl ExecutionStatus {
+    fn failure(&self) -> Result<Option<&str>> {
+        use proto::transaction::result::ContractResult;
+        let failed = match self.ret.as_deref() {
+            None | Some("SUCESS" | "SUCCESS") => false,
+            Some("FAILED") => true,
+            Some(name) => {
+                return Err(Error::malformed(format!("unknown transaction result: {name}")));
+            }
+        };
+        if let Some(name) = self.contract_ret.as_deref() {
+            match ContractResult::from_str_name(name) {
+                Some(ContractResult::Default | ContractResult::Success) => {}
+                Some(_) => return Ok(Some(name)),
+                None => return Err(Error::malformed(format!("unknown contract result: {name}"))),
+            }
+        }
+        Ok(failed.then_some("FAILED"))
+    }
 }
 
 impl ConstantResponse {
     pub(super) fn into_result(self) -> Result<ConstantCallResult> {
+        // The servlet can accept the request even when the VM failed.
+        let has_message = !self.result.message.is_empty();
         let (accepted, message) = self.result.into_status()?;
+        let mut failure = (!accepted).then_some(message.as_str());
+        for status in &self.transaction.ret {
+            if let Some(reason) = status.failure()? {
+                failure = Some(if has_message { &message } else { reason });
+                break;
+            }
+        }
+        if failure.is_none() && message.eq_ignore_ascii_case("REVERT opcode executed") {
+            failure = Some(&message);
+        }
         let output = self.constant_result.into_iter().next().unwrap_or_default();
-        if !accepted && output.is_empty() {
-            return Err(Error::NodeError(message));
+        if let Some(reason) = failure
+            && output.is_empty()
+        {
+            return Err(Error::NodeError(reason.to_owned()));
         }
         Ok(ConstantCallResult {
             output: output.into(),
-            energy_used: self.energy_used,
-            revert_reason: (!accepted).then_some(message),
+            energy_used: self.energy_used.unwrap_or_default(),
+            revert_reason: failure.map(str::to_owned),
         })
     }
 }
