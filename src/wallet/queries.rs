@@ -5,7 +5,7 @@ use tron_rpc_types::{
 };
 
 use super::Wallet;
-use crate::{PriceSchedule, Result};
+use crate::{Error, PriceSchedule, Result};
 
 /// Result of `/wallet/validateaddress`.
 #[derive(Clone, Debug)]
@@ -52,7 +52,7 @@ impl Wallet {
 
     /// Read the total number of transactions the node has indexed.
     pub async fn total_transaction(&self) -> Result<i64> {
-        Ok(self.get::<NumberJson>("totaltransaction").await?.num)
+        nonnegative_count(self.get::<NumberJson>("totaltransaction").await?.num, "totaltransaction")
     }
 
     /// Read the next maintenance time in unix milliseconds.
@@ -77,7 +77,10 @@ impl Wallet {
 
     /// Read how many transactions are waiting in the node's pool.
     pub async fn pending_size(&self) -> Result<i64> {
-        Ok(self.get::<PendingSizeJson>("getpendingsize").await?.pending_size)
+        nonnegative_count(
+            self.get::<PendingSizeJson>("getpendingsize").await?.pending_size,
+            "getpendingsize",
+        )
     }
 
     /// Read the node's historical memo-fee schedule.
@@ -85,6 +88,11 @@ impl Wallet {
     /// Each point's `price_sun` is the sun charged for a transaction memo.
     pub async fn memo_fee(&self) -> Result<PriceSchedule> {
         PriceSchedule::parse(&self.get::<MemoFeeJson>("getmemofee").await?.prices)
+    }
+
+    /// Read the latest memo fee in sun. For the full schedule use [`Self::memo_fee`].
+    pub async fn get_memo_fee(&self) -> Result<u64> {
+        self.memo_fee().await?.latest_sun()?.try_into().map_err(Error::malformed)
     }
 
     /// List witness candidates known to the node.
@@ -187,6 +195,13 @@ impl Wallet {
     ) -> Result<Trx> {
         self.node.get_can_withdraw_unfreeze_amount(address, timestamp_ms).await
     }
+}
+
+fn nonnegative_count(value: i64, method: &str) -> Result<i64> {
+    if value < 0 {
+        return Err(Error::malformed(format!("{method} returned a negative transaction count")));
+    }
+    Ok(value)
 }
 
 fn flex_i64<'de, D: Deserializer<'de>>(deserializer: D) -> std::result::Result<i64, D::Error> {

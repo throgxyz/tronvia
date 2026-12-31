@@ -81,8 +81,7 @@ impl SigningWallet {
         let raw = self.build_transaction(request).await?;
         let signature = self.signer.sign_hash(&raw.tx_id()).await?;
         let signed = SignedTransaction::new(raw, vec![signature])?;
-        let tx_id = self.wallet.broadcast(&signed).await?;
-        Ok(PendingTransaction::new(self.wallet.clone(), tx_id))
+        self.wallet.broadcast_pending(&signed).await
     }
 
     async fn estimated_fee_limit(&self, params: &TriggerSmartContract) -> Result<Trx> {
@@ -119,6 +118,7 @@ pub struct PendingTransaction {
     tx_id: TxId,
     interval: Duration,
     timeout: Duration,
+    require_success: bool,
 }
 
 impl PendingTransaction {
@@ -129,6 +129,7 @@ impl PendingTransaction {
             tx_id,
             interval: Duration::from_secs(3),
             timeout: Duration::from_secs(60),
+            require_success: false,
         }
     }
 
@@ -150,7 +151,29 @@ impl PendingTransaction {
         self
     }
 
-    /// Wait for a receipt at the FullNode head. Check the receipt for execution success.
+    /// Return [`Error::Reverted`] with the full receipt if execution fails.
+    /// Applies to both FullNode and SolidityNode polling.
+    pub const fn require_success(mut self) -> Self {
+        self.require_success = true;
+        self
+    }
+
+    /// Minimum delay between polling attempts.
+    pub const fn poll_interval(&self) -> Duration {
+        self.interval
+    }
+
+    /// Total time allowed for confirmation polling.
+    pub const fn timeout(&self) -> Duration {
+        self.timeout
+    }
+
+    /// Whether a failed execution is returned as an error.
+    pub const fn requires_success(&self) -> bool {
+        self.require_success
+    }
+
+    /// Wait for a FullNode receipt. By default, failed executions also return a receipt.
     pub async fn get_receipt(self) -> Result<TransactionInfo> {
         self.wait(&self.node).await
     }
@@ -166,6 +189,9 @@ impl PendingTransaction {
             loop {
                 let mut delay = self.interval;
                 match node.get_transaction_info(self.tx_id).await {
+                    Ok(Some(receipt)) if self.require_success && !receipt.is_success() => {
+                        return Err(Error::Reverted(Box::new(receipt)));
+                    }
                     Ok(Some(receipt)) => return Ok(receipt),
                     Ok(None) => {}
                     Err(error) if error.is_retryable() => {

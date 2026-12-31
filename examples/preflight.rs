@@ -1,6 +1,5 @@
 use tronvia::{
-    Client, NILE,
-    primitives::{Address, Trx},
+    Address, Client, TRONGRID_NILE, Trx,
     types::{ContractType, TransactionRequest, TransferContract},
 };
 
@@ -9,11 +8,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args().skip(1);
     let owner_address: Address = args.next().ok_or("provide a Nile sender")?.parse()?;
     let to_address: Address = args.next().ok_or("provide a Nile recipient")?.parse()?;
-    let mut builder = Client::builder(NILE);
-    if let Ok(key) = std::env::var("TRONVIA_API_KEY") {
-        builder = builder.api_key(key);
-    }
-    let wallet = builder.build()?.wallet();
+    let wallet = Client::builder(TRONGRID_NILE)
+        .maybe_api_key(std::env::var("TRONVIA_API_KEY").ok())
+        .build()?
+        .wallet();
     let request =
         TransactionRequest::default().with_contract(ContractType::Transfer(TransferContract {
             owner_address,

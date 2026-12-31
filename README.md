@@ -36,15 +36,13 @@ Both features are opt-in. Transaction signing is available with the default feat
 Read the latest block and a solidified account on Nile. Set `TRONVIA_API_KEY` if your TronGrid endpoint requires authentication.
 
 ```rust,no_run
-use tronvia::{Client, NILE, primitives::Address};
+use tronvia::{Address, Client, TRONGRID_NILE};
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let mut builder = Client::builder(NILE);
-    if let Ok(key) = std::env::var("TRONVIA_API_KEY") {
-        builder = builder.api_key(key);
-    }
-    let client = builder.build()?;
+    let client = Client::builder(TRONGRID_NILE)
+        .maybe_api_key(std::env::var("TRONVIA_API_KEY").ok())
+        .build()?;
 
     let address: Address = "TUoHaVjx7n5xz8LwPRDckgFrDWhMhuSuJM".parse()?;
     let block = client.wallet().get_now_block().await?;
@@ -57,12 +55,35 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 Use `Client::mainnet()` for TronGrid mainnet or `Client::builder(url)` for a hosted or self-managed endpoint. Handles from the same client share connection pooling, authentication, and timeouts. Create separate clients when the node and indexer use different URLs.
 
+### Using both SDKs
+
+Both SDKs export `TRONGRID_MAINNET` and `TRONGRID_NILE`. Use each crate’s own
+constant. The HTTP client builds locally and selects a node with `wallet()` or
+`solidity()`. The gRPC provider connects asynchronously to a specific node.
+The short HTTP names `MAINNET`, `NILE` and `SHASTA` remain available.
+
+Use `get_delegated_resource_v1` or `get_delegated_resource_v2` and the matching
+`get_delegated_resource_index_v1` or `get_delegated_resource_index_v2` for portable
+queries. The unsuffixed methods select Stake 1.0 in tronvia and Stake 2.0 in tronz.
+
+Import transaction models from `tronvia::types` or `tronz::rpc::types`.
+HTTP `get_transaction_from_pending` and `get_contract_info` return optional
+values, as do gRPC `find_pending_transaction` and `find_contract_info`.
+HTTP `total_transaction` and `pending_size` return `i64`, and `burn_trx` returns
+`Trx`. The gRPC equivalents return `u64` with the burned amount in sun.
+Use `with_strict_signer` on the gRPC builder
+to match the owner check in tronvia's `wallet.with_signer`.
+
+`wallet.broadcast(...)` returns a transaction ID. Use `broadcast_pending` to
+start tracking a transaction and `require_success` to treat failed execution as
+an error. HTTP read retries apply to GET requests only.
+
 ### Query confirmed TRC-20 history
 
 TronGrid v1 serves indexed account history. A page contains the records and a fingerprint when another page is available.
 
 ```rust,no_run
-use tronvia::{Client, indexer::Trc20TransactionQuery, primitives::Address};
+use tronvia::{Address, Client, indexer::Trc20TransactionQuery};
 
 # async fn run() -> Result<(), Box<dyn std::error::Error>> {
 let client = Client::mainnet()
@@ -232,6 +253,15 @@ cargo test --locked --all-features
 cargo clippy --locked --all-features --all-targets -- -D warnings
 cargo +nightly-2026-08-11 fmt --all -- --check
 ```
+
+### Cross-SDK checks
+
+With tronz 0.7.1 or newer checked out alongside tronvia, run
+`python3 tools/check-dual-sdk.py ../tronz`. This builds a separate consumer
+and runs both clients against the same loopback server. The fixtures check
+block identity, contract addresses, broadcast errors, execution failures,
+Stake versions and all nine preflight operations. No public node is needed.
+Add `--live` to compare read-only mainnet queries as well.
 
 ### Live read-only checks
 

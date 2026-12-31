@@ -230,10 +230,14 @@ endpoint!(get_paginated_now_witness_list, [wallet, solidity, pbft], "POST", "get
     json!({"offset":3,"limit":7}), json!({"witnesses":[witness()]}), call get_paginated_now_witness_list(3, 7) => 31, check [0].vote_count);
 endpoint!(get_delegated_resource, [wallet, solidity, pbft], "POST", "getdelegatedresource",
     delegation_body(), delegation(), call get_delegated_resource(address(), receiver()) => 21, check [0].energy_amount.as_sun());
+endpoint!(get_delegated_resource_v1, [wallet, solidity, pbft], "POST", "getdelegatedresource",
+    delegation_body(), delegation(), call get_delegated_resource_v1(address(), receiver()) => 21, check [0].energy_amount.as_sun());
 endpoint!(get_delegated_resource_v2, [wallet, solidity, pbft], "POST", "getdelegatedresourcev2",
     delegation_body(), delegation(), call get_delegated_resource_v2(address(), receiver()) => 21, check [0].energy_amount.as_sun());
 endpoint!(get_delegated_resource_index, [wallet, solidity, pbft], "POST", "getdelegatedresourceaccountindex",
     address_value(), delegation_index(), call get_delegated_resource_index(address()) => [receiver()], check .unwrap().to_accounts);
+endpoint!(get_delegated_resource_index_v1, [wallet, solidity, pbft], "POST", "getdelegatedresourceaccountindex",
+    address_value(), delegation_index(), call get_delegated_resource_index_v1(address()) => [receiver()], check .unwrap().to_accounts);
 endpoint!(get_delegated_resource_index_v2, [wallet, solidity, pbft], "POST", "getdelegatedresourceaccountindexv2",
     address_value(), delegation_index(), call get_delegated_resource_index_v2(address()) => [receiver()], check .unwrap().to_accounts);
 endpoint!(get_market_order_by_id, [wallet, solidity, pbft], "POST", "getmarketorderbyid",
@@ -260,6 +264,16 @@ endpoint!(reward, [wallet, solidity, pbft], "POST", "getReward",
     json!({"address":address().to_hex()}), json!({"reward":"250"}), call reward(address()) => 250, check .as_sun());
 endpoint!(burn_trx, [wallet, solidity, pbft], "GET", "getburntrx",
     Value::Null, json!({"burnTrxAmount":"100"}), call burn_trx() => 100, check .as_sun());
+endpoint!(total_transaction, [wallet], "GET", "totaltransaction",
+    Value::Null, json!({"num":12}), call total_transaction() => 12);
+endpoint!(next_maintenance_time, [wallet], "GET", "getnextmaintenancetime",
+    Value::Null, json!({"num":99}), call next_maintenance_time() => 99);
+endpoint!(pending_size, [wallet], "GET", "getpendingsize",
+    Value::Null, json!({"pendingSize":7}), call pending_size() => 7);
+endpoint!(get_memo_fee, [wallet], "GET", "getmemofee",
+    Value::Null, json!({"prices":"0:100,10:200"}), call get_memo_fee() => 200);
+endpoint!(get_energy_price, [wallet, solidity, pbft], "GET", "getenergyprices",
+    Value::Null, json!({"prices":"0:10,11:9"}), call get_energy_price() => 9);
 endpoint!(get_energy_prices, [wallet, solidity, pbft], "GET", "getenergyprices",
     Value::Null, json!({"prices":"0:100"}), call get_energy_prices() => 100, check .points[0].price_sun);
 endpoint!(get_bandwidth_prices, [wallet, solidity, pbft], "GET", "getbandwidthprices",
@@ -272,6 +286,8 @@ endpoint!(get_paginated_proposal_list, [wallet], "POST", "getpaginatedproposalli
     json!({"offset":3,"limit":7}), json!({"proposals":[proposal()]}), call get_paginated_proposal_list(3, 7) => 7, check [0].proposal_id);
 endpoint!(get_pending_transaction_ids, [wallet], "GET", "gettransactionlistfrompending",
     Value::Null, json!({"txId":[hex::encode(hash())]}), call get_pending_transaction_ids() => [hash()]);
+endpoint!(missing_pending_transaction, [wallet], "POST", "gettransactionfrompending",
+    json!({"value":hex::encode(transaction_id())}), json!({}), call get_transaction_from_pending(transaction_id()) => true, check .is_none());
 endpoint!(get_transaction_from_pending, [wallet], "POST", "gettransactionfrompending",
     json!({"value":hex::encode(transaction_id())}), transaction(), call get_transaction_from_pending(transaction_id()) => transaction_id(), check .unwrap().tx_id());
 endpoint!(get_account_balance, [wallet], "POST", "getaccountbalance",
@@ -284,6 +300,48 @@ endpoint!(get_account_resource, [wallet], "POST", "getaccountresource",
     json!({"address":address().to_hex(),"visible":false}), json!({"EnergyUsed":18,"EnergyLimit":77}), call get_account_resource(address()) => 77, check .energy_limit);
 endpoint!(get_chain_parameters, [wallet], "GET", "getchainparameters",
     Value::Null, json!({"chainParameter":[{"key":"getEnergyFee","value":100}]}), call get_chain_parameters() => 100, check ["getEnergyFee"]);
+
+#[tokio::test]
+async fn transaction_counts_accept_zero_and_reject_negative_values() {
+    let (url, server) = support::serve(4, {
+        let mut replies = [
+            json!({"num":0}),
+            json!({"pendingSize":"0"}),
+            json!({"num":"-1"}),
+            json!({"pendingSize":-1}),
+        ]
+        .into_iter();
+        move |_| replies.next().unwrap()
+    })
+    .await;
+    let wallet = Client::builder(url).build().unwrap().wallet();
+    assert_eq!(wallet.total_transaction().await.unwrap(), 0);
+    assert_eq!(wallet.pending_size().await.unwrap(), 0);
+    assert!(matches!(wallet.total_transaction().await, Err(Error::Malformed(_))));
+    assert!(matches!(wallet.pending_size().await, Err(Error::Malformed(_))));
+    server.await.unwrap();
+}
+
+#[tokio::test]
+async fn brokerage_must_be_a_percentage() {
+    for value in [-1, 0, 100, 101] {
+        let (client, server) = fixture(
+            "wallet",
+            "POST",
+            "getBrokerage",
+            json!({"address":address().to_hex()}),
+            json!({"brokerage":value.to_string()}),
+        )
+        .await;
+        let response = client.wallet().brokerage(address()).await;
+        if (0..=100).contains(&value) {
+            assert_eq!(response.unwrap(), value);
+        } else {
+            assert!(matches!(response, Err(Error::Malformed(_))));
+        }
+        server.await.unwrap();
+    }
+}
 
 #[tokio::test]
 async fn invalid_block_ranges_and_delegation_inputs_skip_http() {

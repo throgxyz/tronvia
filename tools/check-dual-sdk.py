@@ -30,6 +30,10 @@ path = "cross.rs"
 [dependencies]
 grpc = {{ package = "tronz", path = {json.dumps(str(grpc))}, features = ["full"] }}
 http_sdk = {{ package = "tronvia", path = {json.dumps(str(via))}, features = ["contracts", "jsonrpc"] }}
+axum = {{ version = "0.8", default-features = false, features = ["tokio", "http1", "http2", "json"] }}
+http-body-util = "0.1"
+serde_json = "1"
+hex = "0.4"
 prost = "0.14"
 prost-types = "0.14"
 tokio = {{ version = "1", features = ["rt", "macros", "time"] }}
@@ -39,6 +43,7 @@ debug = 0
 incremental = false
 """)
     (root / "cross.rs").write_bytes((via / "tools/dual-sdk.rs").read_bytes())
+    (root / "dual-node.rs").write_bytes((via / "tools/dual-node.rs").read_bytes())
     metadata = subprocess.check_output(["cargo", "metadata", "--format-version", "1"], cwd=root)
     packages = json.loads(metadata)["packages"]
     for short in ("abi", "contract", "primitives", "rpc-types", "signer", "sol-macro"):

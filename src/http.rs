@@ -46,6 +46,9 @@ impl JsonClient {
 
         let mut headers = HeaderMap::new();
         if let Some(api_key) = api_key {
+            if api_key.is_empty() || !api_key.bytes().all(|b| b.is_ascii_graphic()) {
+                return Err(Error::invalid("invalid TronGrid API key"));
+            }
             let mut value = HeaderValue::from_str(api_key).map_err(Error::invalid)?;
             value.set_sensitive(true);
             headers.insert("tron-pro-api-key", value);

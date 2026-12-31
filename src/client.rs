@@ -89,6 +89,14 @@ impl ClientBuilder {
         self
     }
 
+    /// Set the API key if present. Passing `None` retains any previously configured key.
+    pub fn maybe_api_key(mut self, key: Option<impl Into<String>>) -> Self {
+        if let Some(key) = key {
+            self = self.api_key(key);
+        }
+        self
+    }
+
     /// Construct the client. No network request is sent.
     pub fn build(self) -> Result<Client> {
         let http = JsonClient::new(
