@@ -146,7 +146,8 @@ async fn pending_rejects_unmined_and_negative_receipts() {
         let result = pending().get_solidified_receipt(&client.solidity()).await;
         assert!(matches!(result, Err(Error::Malformed(_))), "{result:?}");
     }
-    let receipt = pending().get_solidified_receipt(&client.solidity()).await.unwrap();
+    let receipt =
+        pending().require_success().get_solidified_receipt(&client.solidity()).await.unwrap();
     assert!(receipt.is_success());
     assert_eq!(receipt.fee, Trx::ZERO);
     server.await.unwrap();
@@ -197,5 +198,63 @@ async fn regression_receipt_fields() {
         assert!(matches!(wallet.get_transaction_info(id).await, Err(Error::Malformed(_))));
     }
     assert!(wallet.get_transaction_info(id).await.unwrap().is_some());
+    server.await.unwrap();
+}
+
+#[tokio::test]
+async fn strict_polling_preserves_failed_receipts_for_head_and_solidified_reads() {
+    use std::time::Duration;
+
+    use tronvia::types::ReceiptConfirmation::{Included, Solidified};
+
+    let id = TxId::from([7; 32]);
+    let (url, server) = serve(3, move |_| {
+        json!({"id":hex::encode(id),"blockNumber":12,"result":"FAILED","receipt":{"result":"REVERT"}})
+    }).await;
+    let client = Client::builder(url).build().unwrap();
+    let pending = || {
+        tronvia::PendingTransaction::new(client.wallet(), id)
+            .with_poll_interval(Duration::ZERO)
+            .with_timeout(Duration::from_secs(5))
+    };
+    assert_eq!(pending().poll_interval(), Duration::from_millis(1));
+    assert_eq!(pending().timeout(), Duration::from_secs(5));
+    assert!(!pending().requires_success());
+    assert!(pending().require_success().requires_success());
+    let failed = pending().get_receipt().await.unwrap();
+    assert!(!failed.is_success());
+    for (error, confirmation) in [
+        (pending().require_success().get_receipt().await.unwrap_err(), Included),
+        (
+            pending()
+                .require_success()
+                .get_solidified_receipt(&client.solidity())
+                .await
+                .unwrap_err(),
+            Solidified,
+        ),
+    ] {
+        assert_eq!(error.tx_id(), Some(id));
+        assert!(!error.is_retryable());
+        let Error::Reverted(info) = error else { panic!("{error}") };
+        assert_eq!(*info, failed.clone().with_confirmation(confirmation));
+    }
+    server.await.unwrap();
+}
+
+#[cfg(feature = "contracts")]
+#[tokio::test]
+async fn contract_pending_keeps_its_own_success_policy() {
+    use tron_contract::{ContractError, PendingContractTx};
+
+    let id = TxId::from([8; 32]);
+    let (url, server) =
+        serve(2, move |_| json!({"id":hex::encode(id),"blockNumber":12,"result":"FAILED"})).await;
+    let client = Client::builder(url).build().unwrap();
+    let pending = || tronvia::PendingTransaction::new(client.wallet(), id).require_success();
+    let receipt = PendingContractTx::get_receipt(pending()).await.unwrap();
+    assert!(!receipt.is_success());
+    let error = pending().get_successful_receipt().await.unwrap_err();
+    assert!(matches!(error, ContractError::ExecutionFailed(info) if info.tx_id == id));
     server.await.unwrap();
 }

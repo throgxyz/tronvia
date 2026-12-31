@@ -128,7 +128,11 @@ impl PendingContractTx for PendingTransaction {
     }
 
     async fn get_receipt(self) -> ContractResult<TransactionInfo> {
-        PendingTransaction::get_receipt(self).await.map_err(to_contract_error)
+        // The contract trait checks success separately in get_successful_receipt.
+        match PendingTransaction::get_receipt(self).await {
+            Err(Error::Reverted(info)) => Ok(*info),
+            result => result.map_err(to_contract_error),
+        }
     }
 }
 

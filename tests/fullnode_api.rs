@@ -106,7 +106,7 @@ async fn reads_contract_metadata_and_checks_the_returned_address() {
     let address = Address::from_evm_bytes([1; 20]);
     let origin = Address::from_evm_bytes([2; 20]);
     let mut calls = 0;
-    let (url, server) = serve(4, move |request| {
+    let (url, server) = serve(5, move |request| {
         calls += 1;
         assert_eq!(request.body, json!({"value": address.to_hex(), "visible": false}));
         let contract = json!({
@@ -134,6 +134,7 @@ async fn reads_contract_metadata_and_checks_the_returned_address() {
             (4, "/rpc/wallet/getcontractinfo") => json!({
                 "smart_contract": {"contract_address": origin.to_hex()},
             }),
+            (5, "/rpc/wallet/getcontractinfo") => json!({}),
             _ => panic!("unexpected request: {}", request.target),
         }
     })
@@ -149,6 +150,7 @@ async fn reads_contract_metadata_and_checks_the_returned_address() {
     assert_eq!(full.runtime_bytecode.unwrap().as_ref(), [0x60, 2]);
     assert!(wallet.get_contract(address).await.unwrap().is_none());
     assert!(matches!(wallet.get_contract_info(address).await, Err(Error::Malformed(_))));
+    assert!(wallet.get_contract_info(address).await.unwrap().is_none());
     server.await.unwrap();
 }
 

@@ -6,7 +6,7 @@ use tron_primitives::TxId;
 use tron_rpc_types::SignedTransaction;
 
 use super::{Wallet, envelope::broadcast_json, wire::BroadcastResponse};
-use crate::{Error, Result};
+use crate::{Error, PendingTransaction, Result};
 
 impl Wallet {
     /// Submit an already-signed transaction once, returning its local ID.
@@ -16,6 +16,12 @@ impl Wallet {
         tx.validate_for_broadcast().map_err(Error::invalid)?;
         let request = broadcast_json(tx)?;
         self.submit_broadcast("broadcasttransaction", request, tx.tx_id()).await
+    }
+
+    /// Broadcast once and return a handle for polling the receipt.
+    pub async fn broadcast_pending(&self, tx: &SignedTransaction) -> Result<PendingTransaction> {
+        let tx_id = self.broadcast(tx).await?;
+        Ok(PendingTransaction::new(self.clone(), tx_id))
     }
 
     /// Submit the signed Protobuf envelope through `/wallet/broadcasthex`.

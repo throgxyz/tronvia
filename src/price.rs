@@ -21,6 +21,13 @@ pub struct PriceSchedule {
 }
 
 impl PriceSchedule {
+    pub(crate) fn latest_sun(&self) -> Result<i64> {
+        self.points
+            .last()
+            .map(|p| p.price_sun)
+            .ok_or_else(|| Error::malformed("empty price schedule"))
+    }
+
     pub(crate) fn parse(text: &str) -> Result<Self> {
         if text.is_empty() {
             return Err(Error::malformed("empty price schedule"));

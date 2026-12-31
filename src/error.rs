@@ -53,6 +53,9 @@ pub enum Error {
     /// The signer could not sign the transaction.
     #[error(transparent)]
     Signer(#[from] tron_signer::SignerError),
+    /// Execution failed while waiting with [`crate::PendingTransaction::require_success`].
+    #[error("transaction {} failed during execution", .0.tx_id)]
+    Reverted(Box<tron_rpc_types::TransactionInfo>),
     /// The first receipt did not arrive before the polling deadline.
     #[error("timed out waiting for receipt of {tx_id}")]
     ConfirmationTimeout {
@@ -107,13 +110,14 @@ impl Error {
         hex::decode(data.as_str()?.strip_prefix("0x")?).ok().map(Into::into)
     }
 
-    /// The transaction ID available for recovery after an uncertain outcome.
+    /// The transaction ID associated with the failure, when known.
     pub const fn tx_id(&self) -> Option<TxId> {
         match self {
             #[cfg(feature = "jsonrpc")]
             Self::RpcTransactionUnlocated { tx_id } => Some(*tx_id),
             Self::BroadcastUnconfirmed { tx_id, .. } => Some(*tx_id),
             Self::ConfirmationTimeout { tx_id, .. } => Some(*tx_id),
+            Self::Reverted(info) => Some(info.tx_id),
             _ => None,
         }
     }

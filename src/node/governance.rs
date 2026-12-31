@@ -213,6 +213,9 @@ impl NodeReader {
     pub(crate) async fn brokerage(&self, address: Address) -> Result<i64> {
         let response: BrokerageJson =
             self.post("getBrokerage", json!({"address": address.to_hex()})).await?;
+        if !(0..=100).contains(&response.brokerage) {
+            return Err(Error::malformed("brokerage percentage outside 0..=100"));
+        }
         Ok(response.brokerage)
     }
 

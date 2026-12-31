@@ -1,6 +1,7 @@
-//! Shared read operations for the FullNode and SolidityNode APIs.
+//! Shared read operations for FullNode, SolidityNode, and PBFT APIs.
 
 mod account;
+mod aliases;
 mod block;
 mod catalog;
 pub(crate) mod contract;

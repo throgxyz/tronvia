@@ -109,10 +109,9 @@ async fn rejects_repeated_pagination_fingerprints() {
 #[test]
 fn validates_client_configuration_without_network() {
     assert!(Client::mainnet().build().is_ok());
-    assert!(matches!(
-        Client::mainnet().api_key("invalid\nheader").build(),
-        Err(Error::InvalidInput(_))
-    ));
+    for invalid in ["invalid\nheader", "", "has space", "密钥"] {
+        assert!(matches!(Client::mainnet().api_key(invalid).build(), Err(Error::InvalidInput(_))));
+    }
     for url in [
         "file:///tmp/example",
         "http://user@localhost",
@@ -194,4 +193,35 @@ fn reexported_bandwidth_estimator_accounts_for_signatures() {
     let signed = estimate_bandwidth_from_raw_data_hex("0xaabb", 1).unwrap();
     assert_eq!(signed - unsigned, 67);
     assert!(estimate_bandwidth_from_raw_data_hex("not hex", 1).is_err());
+}
+
+#[test]
+fn trongrid_endpoints_keep_the_original_names_and_urls() {
+    use tronvia::{MAINNET, NILE, SHASTA, TRONGRID_MAINNET, TRONGRID_NILE, TRONGRID_SHASTA};
+
+    assert_eq!([MAINNET, NILE, SHASTA], [TRONGRID_MAINNET, TRONGRID_NILE, TRONGRID_SHASTA]);
+    assert_eq!(TRONGRID_MAINNET, "https://api.trongrid.io");
+    assert_eq!(TRONGRID_NILE, "https://nile.trongrid.io");
+    assert_eq!(TRONGRID_SHASTA, "https://api.shasta.trongrid.io");
+}
+
+#[tokio::test]
+async fn optional_api_key_only_replaces_a_key_when_present() {
+    for (key, expected) in [(None, "original"), (Some("new"), "new")] {
+        let (url, server) = support::serve(1, move |request| {
+            assert!(request.headers.contains(&format!("tron-pro-api-key: {expected}\r\n")));
+            json!({"num":12})
+        })
+        .await;
+        let client = Client::builder(url)
+            .api_key("original")
+            .maybe_api_key(key)
+            .connect_timeout(Duration::from_secs(1))
+            .request_timeout(Duration::from_secs(3))
+            .read_retries(1)
+            .build()
+            .unwrap();
+        assert_eq!(client.wallet().total_transaction().await.unwrap(), 12);
+        server.await.unwrap();
+    }
 }

@@ -1,6 +1,14 @@
 # Changelog
 
-## 0.2.0 (unreleased)
+## 0.2.1 (unreleased)
+
+- Add `TRONGRID_MAINNET`, `TRONGRID_NILE` and `TRONGRID_SHASTA` alongside the existing short names.
+- Export common primitives and signer types at the crate root and support `maybe_api_key`.
+- Add explicit Stake 1.0 queries and current Energy and memo price helpers. Unsuffixed delegation methods still query Stake 1.0.
+- Add `broadcast_pending` and opt-in receipt success checks.
+- Reject negative counts, invalid brokerage percentages and malformed API keys.
+
+## 0.2.0
 
 ### Breaking changes
 
