@@ -1,4 +1,7 @@
-use std::{net::IpAddr, time::Duration};
+use std::{
+    net::IpAddr,
+    time::{Duration, SystemTime},
+};
 
 use reqwest::{
     Client, RequestBuilder, Url,
@@ -140,9 +143,29 @@ pub(crate) fn request_error(err: reqwest::Error) -> Error {
 }
 
 pub(crate) fn retry_delay(headers: &HeaderMap) -> Option<Duration> {
-    headers
-        .get(RETRY_AFTER)
-        .and_then(|value| value.to_str().ok())
-        .and_then(|value| value.parse::<u64>().ok())
-        .map(Duration::from_secs)
+    let value = headers.get(RETRY_AFTER)?.to_str().ok()?;
+    parse_retry_delay(value, SystemTime::now())
+}
+
+fn parse_retry_delay(value: &str, now: SystemTime) -> Option<Duration> {
+    if let Ok(seconds) = value.parse::<u64>() {
+        return Some(Duration::from_secs(seconds));
+    }
+    let deadline = httpdate::parse_http_date(value).ok()?;
+    Some(deadline.duration_since(now).unwrap_or_default())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn retry_after_accepts_seconds_and_absolute_dates() {
+        let now = SystemTime::UNIX_EPOCH + Duration::from_secs(10);
+        for value in ["20", "Thu, 01 Jan 1970 00:00:30 GMT"] {
+            assert_eq!(parse_retry_delay(value, now), Some(Duration::from_secs(20)));
+        }
+        assert_eq!(parse_retry_delay("Thu, 01 Jan 1970 00:00:01 GMT", now), Some(Duration::ZERO));
+        assert_eq!(parse_retry_delay("invalid", now), None);
+    }
 }

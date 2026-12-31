@@ -1,8 +1,13 @@
 //! FullNode wallet HTTP API and transaction construction.
 
+mod abi;
 mod blocks;
+mod broadcast;
 mod contracts;
 mod create;
+mod diagnostics;
+mod envelope;
+mod parameters;
 pub(crate) mod preflight;
 mod queries;
 mod reads;
@@ -12,6 +17,7 @@ mod wire;
 
 use std::collections::HashMap;
 
+pub use diagnostics::{BalanceOperation, BlockBalanceTrace, NodeMetrics, TransactionBalanceTrace};
 pub use queries::AddressValidity;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};

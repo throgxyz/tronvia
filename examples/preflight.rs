@@ -24,5 +24,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let estimate = wallet.preflight(&raw, 1).await?;
     println!("Estimated fees in sun: {}", estimate.total_burn.as_sun());
     println!("Balance shortfall in sun: {}", estimate.trx_balance_shortfall.as_sun());
+    if estimate.relies_on_free_bandwidth {
+        println!(
+            "Fees if free Bandwidth runs out in sun: {}",
+            estimate.total_burn_without_free_bandwidth.as_sun()
+        );
+        println!(
+            "Balance shortfall in that case in sun: {}",
+            estimate.trx_balance_shortfall_without_free_bandwidth.as_sun()
+        );
+    }
     Ok(())
 }

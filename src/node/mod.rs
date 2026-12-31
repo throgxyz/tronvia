@@ -9,6 +9,8 @@ mod receipt;
 pub(crate) mod transaction;
 pub(crate) mod wire;
 
+use std::collections::HashSet;
+
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use tron_primitives::{Address, TxId};
@@ -135,12 +137,15 @@ impl NodeReader {
         }
         let receipts: Vec<ReceiptJson> =
             serde_json::from_value(response).map_err(Error::malformed)?;
+        let mut seen = HashSet::with_capacity(receipts.len());
         receipts
             .into_iter()
             .map(|receipt| {
-                receipt
-                    .into_block_receipt(number)
-                    .map(|info| info.with_confirmation(self.kind.receipt_confirmation()))
+                let info = receipt.into_block_receipt(number)?;
+                if !seen.insert(info.tx_id) {
+                    return Err(Error::malformed("duplicate transaction ID in block receipts"));
+                }
+                Ok(info.with_confirmation(self.kind.receipt_confirmation()))
             })
             .collect()
     }

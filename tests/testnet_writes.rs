@@ -68,6 +68,13 @@ impl Nile {
         assert_eq!(genesis.hash, NILE_GENESIS.parse::<B256>().unwrap(), "expected Nile testnet");
 
         let owner = signer.address();
+        if let Some(expected) = env::var_os("TRONVIA_NILE_SENDER_ADDRESS") {
+            let expected = expected
+                .to_str()
+                .and_then(|address| address.parse::<Address>().ok())
+                .expect("invalid TRONVIA_NILE_SENDER_ADDRESS");
+            assert_eq!(owner, expected, "unexpected Nile sender");
+        }
         assert_ne!(owner, recipient, "use a separate testnet recipient");
         let sender = self.check("read funded sender", wallet.get_account(owner).await);
         assert!(

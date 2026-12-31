@@ -182,3 +182,211 @@ async fn typed_filters_decode_blocks_and_logs() {
     assert_eq!(rpc.logs(&filter).await.unwrap(), changes);
     server.await.unwrap();
 }
+
+mod transactions {
+    use serde_json::{Value, json};
+    use tronvia::{
+        Client, Error,
+        jsonrpc::BlockSelector,
+        primitives::{B256, U256},
+    };
+
+    use super::support;
+
+    fn receipt() -> Value {
+        json!({
+            "transactionHash": B256::repeat_byte(1), "blockHash": B256::repeat_byte(2),
+            "blockNumber":"0xa", "transactionIndex":"0x0", "status":"0x0",
+            "from":format!("0x{}", "ab".repeat(20)), "to":null,
+            "gasUsed":"0x1", "cumulativeGasUsed":"0x1", "logs":[]
+        })
+    }
+
+    #[tokio::test]
+    async fn typed_queries_preserve_failure_empty_and_null() {
+        let id = B256::repeat_byte(1);
+        let block = B256::repeat_byte(2);
+        let (url, server) = support::serve(7, move |request| {
+            let n = request.body["id"].as_u64().unwrap();
+            let (method, arg, result) = match n {
+                1 => ("eth_getTransactionByHash", json!(id), json!({
+                    "hash":id, "blockHash":block,"blockNumber":"0xa","transactionIndex":"0x0",
+                    "from":format!("0x{}", "ab".repeat(20)), "to":null, "value":"0x10000000000000000",
+                    "input":"0xab","gas":"0x1","gasPrice":"0x64","nonce":"0x0","type":"0x0"
+                })),
+                2 => ("eth_getTransactionReceipt",json!(id),receipt()),
+                3 => ("eth_getBlockReceipts",json!(block),json!([receipt()])),
+                4 => ("eth_getBlockReceipts",json!("0xa"),json!([])),
+                5 => ("eth_getBlockReceipts",json!("earliest"),Value::Null),
+                6 => ("eth_getTransactionByHash",json!(id),Value::Null),
+                7 => ("eth_getTransactionReceipt",json!(id),Value::Null),
+                _ => unreachable!(),
+            };
+            assert_eq!(request.target,"/rpc/jsonrpc");
+            assert_eq!(request.method,"POST");
+            assert_eq!(request.body,json!({"jsonrpc":"2.0","id":n,"method":method,"params":[arg]}));
+            json!({"jsonrpc":"2.0","id":n,"result":result})
+        }).await;
+        let rpc = Client::builder(url).build().unwrap().rpc();
+        let tx = rpc.get_transaction_by_hash(id).await.unwrap().unwrap();
+        assert_eq!(tx.value, U256::from(1) << 64);
+        assert_eq!(tx.transaction_type, Some(0));
+        assert_eq!(tx.input.as_ref(), &[0xab]);
+        assert!(!rpc.get_transaction_receipt(id).await.unwrap().unwrap().success);
+        let rows = rpc.get_block_receipts(BlockSelector::Hash(block)).await.unwrap().unwrap();
+        assert_eq!(rows[0].transaction_hash, id);
+        assert!(
+            rpc.get_block_receipts(BlockSelector::Number(10)).await.unwrap().unwrap().is_empty()
+        );
+        assert!(rpc.get_block_receipts(BlockSelector::Earliest).await.unwrap().is_none());
+        assert!(rpc.get_transaction_by_hash(id).await.unwrap().is_none());
+        assert!(rpc.get_transaction_receipt(id).await.unwrap().is_none());
+        server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn block_receipts_validate_order_and_unique_ids_after_tag_resolution() {
+        let mut second = receipt();
+        second["transactionHash"] = json!(B256::repeat_byte(3));
+        second["transactionIndex"] = json!("0x1");
+        let mut duplicate = second.clone();
+        duplicate["transactionHash"] = receipt()["transactionHash"].clone();
+        let mut gap = second.clone();
+        gap["transactionIndex"] = json!("0x2");
+        let mut responses = [
+            ("earliest", json!([receipt(), second])),
+            ("finalized", json!([receipt(), second])),
+            ("latest", json!([receipt(), duplicate])),
+            ("latest", json!([second, receipt()])),
+            ("latest", json!([receipt(), gap])),
+            ("0x0", json!([receipt()])),
+        ]
+        .into_iter();
+        let (url, server) = support::serve(responses.len(), move |request| {
+            let (selector, result) = responses.next().unwrap();
+            assert_eq!(request.body["method"], "eth_getBlockReceipts");
+            assert_eq!(request.body["params"], json!([selector]));
+            json!({"jsonrpc":"2.0","id":request.body["id"],"result":result})
+        })
+        .await;
+        let rpc = Client::builder(url).build().unwrap().rpc();
+        for tag in [BlockSelector::Earliest, BlockSelector::Finalized] {
+            let rows = rpc.get_block_receipts(tag).await.unwrap().unwrap();
+            assert_eq!(rows.len(), 2);
+            assert_eq!(rows[1].block_number, 10);
+        }
+        for tag in [
+            BlockSelector::Latest,
+            BlockSelector::Latest,
+            BlockSelector::Latest,
+            BlockSelector::Number(0),
+        ] {
+            assert!(matches!(rpc.get_block_receipts(tag).await, Err(Error::Malformed(_))));
+        }
+        server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn rejects_inconsistent_responses_and_preserves_pruned_history() {
+        let (url, server) = support::serve(7, |request| {
+            let n = request.body["id"].as_u64().unwrap();
+            let mut row = receipt();
+            let result = match n {
+                1 => row,
+                2 | 3 => json!([row]),
+                4 => {
+                    row["status"] = json!("0x2");
+                    row
+                }
+                5 => {
+                    row["gasUsed"] = json!("0x10000000000000000");
+                    row
+                }
+                6 => {
+                    row["blockNumber"] = json!("0xb");
+                    row["transactionIndex"] = json!("0x1");
+                    row["transactionHash"] = json!(B256::repeat_byte(3));
+                    json!([receipt(), row])
+                }
+                _ => {
+                    return json!({"jsonrpc":"2.0","id":n,"error":{"code":4444,"message":"pruned"}});
+                }
+            };
+            json!({"jsonrpc":"2.0","id":n,"result":result})
+        })
+        .await;
+        let rpc = Client::builder(url).build().unwrap().rpc();
+        assert!(matches!(rpc.get_transaction_receipt(B256::ZERO).await, Err(Error::Malformed(_))));
+        for selector in [BlockSelector::Number(11), BlockSelector::Hash(B256::ZERO)] {
+            assert!(matches!(rpc.get_block_receipts(selector).await, Err(Error::Malformed(_))));
+        }
+        for _ in 0..2 {
+            assert!(matches!(
+                rpc.get_transaction_receipt(B256::repeat_byte(1)).await,
+                Err(Error::Malformed(_))
+            ));
+        }
+        assert!(matches!(
+            rpc.get_block_receipts(BlockSelector::Latest).await,
+            Err(Error::Malformed(_))
+        ));
+        assert!(matches!(
+            rpc.get_block_receipts(BlockSelector::Latest).await,
+            Err(Error::JsonRpc { code: 4444, .. })
+        ));
+        server.await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn rejects_transaction_hash_mismatch_and_invalid_input_bytes() {
+    use tronvia::primitives::B256;
+
+    let (url, server) = support::serve(2, |request| {
+        let id = &request.body["id"];
+        json!({"jsonrpc":"2.0","id":id,"result":{
+            "hash":B256::ZERO, "blockHash":B256::repeat_byte(2), "blockNumber":"0xa",
+            "transactionIndex":"0x0", "from":format!("0x{}", "ab".repeat(20)),
+            "value":"0x0","input":if id == 1 {"0x"} else {"0xa"},
+            "gas":"0x1","gasPrice":"0x64","nonce":"0x0"
+        }})
+    })
+    .await;
+    let rpc = Client::builder(url).build().unwrap().rpc();
+    for id in [B256::repeat_byte(1), B256::ZERO] {
+        assert!(matches!(rpc.get_transaction_by_hash(id).await, Err(Error::Malformed(_))));
+    }
+    server.await.unwrap();
+}
+
+#[tokio::test]
+async fn sync_state_distinguishes_idle_progress_and_malformed_results() {
+    use tronvia::jsonrpc::SyncStatus;
+    let mut results = [
+        json!(false),
+        json!({"startingBlock":"0x1","currentBlock":"0xa","highestBlock":"0xb"}),
+        json!(true),
+        json!(null),
+        json!({}),
+        json!({"startingBlock":"0x1","currentBlock":"0x2","highestBlock":"0x1"}),
+        json!({"startingBlock":"0x1","currentBlock":"0x2","highestBlock":"0x10000000000000000"}),
+    ]
+    .into_iter();
+    let (url, server) = support::serve(results.len(), move |request| {
+        assert_eq!(request.target, "/rpc/jsonrpc");
+        assert_eq!(request.body["method"], "eth_syncing");
+        assert_eq!(request.body["params"], json!([]));
+        json!({"jsonrpc":"2.0","id":request.body["id"],"result":results.next().unwrap()})
+    })
+    .await;
+    let rpc = Client::builder(url).build().unwrap().rpc();
+    assert_eq!(rpc.syncing().await.unwrap(), SyncStatus::Idle);
+    assert_eq!(
+        rpc.syncing().await.unwrap(),
+        SyncStatus::Progress { starting_block: 1, current_block: 10, highest_block: 11 }
+    );
+    for _ in 0..5 {
+        assert!(matches!(rpc.syncing().await, Err(Error::Malformed(_))));
+    }
+    server.await.unwrap();
+}

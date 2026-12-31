@@ -1,16 +1,38 @@
 //! Ethereum-compatible JSON-RPC on TRON HTTP endpoints.
 
+mod blocks;
+mod calls;
 mod filters;
+mod transactions;
 use std::sync::{
     Arc,
     atomic::{AtomicU64, Ordering},
 };
 
+pub use blocks::{RpcBlock, RpcBlockTransactions};
+pub use calls::RpcCall;
 pub use filters::{FilterId, LogFilter, RpcLog};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
+pub use transactions::{BlockSelector, RpcReceipt, RpcTransaction};
 
 use crate::{Error, Result, http::JsonClient};
+
+/// Sync state reported by the endpoint.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SyncStatus {
+    /// No progress reported. The node may be disconnected.
+    Idle,
+    /// Heights reported by the node.
+    Progress {
+        /// Height when synchronization began.
+        starting_block: u64,
+        /// Local head height.
+        current_block: u64,
+        /// Estimated network height.
+        highest_block: u64,
+    },
+}
 
 /// JSON-RPC client with a shared request ID sequence across clones.
 #[derive(Clone)]
@@ -54,6 +76,15 @@ impl JsonRpc {
             (Some(result), None) => serde_json::from_value(result).map_err(Error::malformed),
             (None, Some(error)) => {
                 let error: RpcFailure = serde_json::from_value(error).map_err(Error::malformed)?;
+                if matches!(method, "eth_call" | "eth_estimateGas")
+                    && let Some(data) = error.data
+                {
+                    return Err(Error::JsonRpcExecution {
+                        code: error.code,
+                        message: error.message,
+                        data,
+                    });
+                }
                 Err(Error::JsonRpc { code: error.code, message: error.message })
             }
             _ => Err(Error::malformed("expected exactly one of JSON-RPC result or error")),
@@ -120,86 +151,61 @@ impl JsonRpc {
         self.call("eth_getCode", json!([address, block])).await
     }
 
-    /// Count transactions in a block by its hash.
+    /// Count transactions by hash. Null yields [`Error::RpcBlockNotFound`].
+    /// Use [`Self::get_block_transaction_count`] to preserve a nullable result.
     pub async fn get_block_transaction_count_by_hash(&self, hash: &str) -> Result<u64> {
-        self.quantity("eth_getBlockTransactionCountByHash", json!([hash])).await
+        self.block_count("eth_getBlockTransactionCountByHash", hash)
+            .await?
+            .ok_or(Error::RpcBlockNotFound)
     }
 
-    /// Count transactions in a block by number or tag.
+    /// Count transactions by height or tag. Null yields [`Error::RpcBlockNotFound`].
+    /// Use [`Self::get_block_transaction_count`] to preserve a nullable result.
     pub async fn get_block_transaction_count_by_number(&self, block: &str) -> Result<u64> {
-        self.quantity("eth_getBlockTransactionCountByNumber", json!([block])).await
+        self.block_count("eth_getBlockTransactionCountByNumber", block)
+            .await?
+            .ok_or(Error::RpcBlockNotFound)
     }
 
-    /// Read a block by hash. `full` includes transaction objects instead of hashes.
-    #[expect(dead_code)]
-    pub(crate) async fn get_block_by_hash(&self, hash: &str, full: bool) -> Result<Option<Value>> {
-        self.call("eth_getBlockByHash", json!([hash, full])).await
+    /// Query eth_getBlockTransactionCountByHash or eth_getBlockTransactionCountByNumber
+    /// with the jsonrpc feature. Unknown blocks yield None, empty blocks yield Some(0).
+    /// Invalid quantities are malformed. The count alone does not establish finality.
+    pub async fn get_block_transaction_count(&self, block: BlockSelector) -> Result<Option<u64>> {
+        let method = match block {
+            BlockSelector::Hash(_) => "eth_getBlockTransactionCountByHash",
+            _ => "eth_getBlockTransactionCountByNumber",
+        };
+        self.block_count(method, &block.wire()).await
     }
 
-    /// Read a block by number or tag.
-    #[expect(dead_code)]
-    pub(crate) async fn get_block_by_number(
-        &self,
-        block: &str,
-        full: bool,
-    ) -> Result<Option<Value>> {
-        self.call("eth_getBlockByNumber", json!([block, full])).await
+    async fn block_count(&self, method: &str, selector: &str) -> Result<Option<u64>> {
+        let result: Option<String> = self.call(method, [selector]).await?;
+        result.as_deref().map(parse_quantity).transpose()
     }
 
-    /// Read a transaction by hash.
-    #[expect(dead_code)]
-    pub(crate) async fn get_transaction_by_hash(&self, hash: &str) -> Result<Option<Value>> {
-        self.call("eth_getTransactionByHash", json!([hash])).await
-    }
-
-    /// Read a transaction by block hash and index.
-    #[expect(dead_code)]
-    pub(crate) async fn get_transaction_by_block_hash_and_index(
-        &self,
-        hash: &str,
-        index: &str,
-    ) -> Result<Option<Value>> {
-        self.call("eth_getTransactionByBlockHashAndIndex", json!([hash, index])).await
-    }
-
-    /// Read a transaction by block number and index.
-    #[expect(dead_code)]
-    pub(crate) async fn get_transaction_by_block_number_and_index(
-        &self,
-        block: &str,
-        index: &str,
-    ) -> Result<Option<Value>> {
-        self.call("eth_getTransactionByBlockNumberAndIndex", json!([block, index])).await
-    }
-
-    /// Read a transaction receipt.
-    #[expect(dead_code)]
-    pub(crate) async fn get_transaction_receipt(&self, hash: &str) -> Result<Option<Value>> {
-        self.call("eth_getTransactionReceipt", json!([hash])).await
-    }
-
-    /// Read every receipt in a block.
-    #[expect(dead_code)]
-    pub(crate) async fn get_block_receipts(&self, block: &str) -> Result<Vec<Value>> {
-        self.call("eth_getBlockReceipts", json!([block])).await
-    }
-
-    /// Run eth_call.
-    #[expect(dead_code)]
-    pub(crate) async fn eth_call(&self, call: &Value, block: &str) -> Result<String> {
-        self.call("eth_call", json!([call, block])).await
-    }
-
-    /// Estimate gas for an eth_call payload.
-    #[expect(dead_code)]
-    pub(crate) async fn estimate_gas(&self, call: &Value) -> Result<u64> {
-        self.quantity("eth_estimateGas", json!([call])).await
-    }
-
-    /// Read sync status. `false` means the node is synced.
-    #[expect(dead_code)]
-    pub(crate) async fn syncing(&self) -> Result<Value> {
-        self.call("eth_syncing", json!([])).await
+    /// Query eth_syncing with the jsonrpc feature. Heights are block numbers.
+    /// Idle can mean no connected peers. This observation gives no finality guarantee.
+    /// Missing, malformed or inconsistent progress fields return a malformed response error.
+    pub async fn syncing(&self) -> Result<SyncStatus> {
+        let result: Value = self.call("eth_syncing", json!([])).await?;
+        if result == false {
+            return Ok(SyncStatus::Idle);
+        }
+        let height = |field| {
+            parse_quantity(
+                result
+                    .get(field)
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| Error::malformed("invalid sync progress"))?,
+            )
+        };
+        let starting_block = height("startingBlock")?;
+        let current_block = height("currentBlock")?;
+        let highest_block = height("highestBlock")?;
+        if starting_block > current_block || current_block > highest_block {
+            return Err(Error::malformed("inconsistent sync heights"));
+        }
+        Ok(SyncStatus::Progress { starting_block, current_block, highest_block })
     }
 
     /// Read accounts the node holds. TRON full nodes usually return an empty list.
@@ -252,6 +258,9 @@ impl JsonRpc {
 fn parse_quantity(value: &str) -> Result<u64> {
     let quantity =
         value.strip_prefix("0x").ok_or_else(|| Error::malformed("invalid JSON-RPC quantity"))?;
+    if !quantity.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(Error::malformed("invalid quantity digits"));
+    }
     if quantity.len() > 1 && quantity.starts_with('0') {
         return Err(Error::malformed("leading zero in JSON-RPC quantity"));
     }
@@ -260,6 +269,7 @@ fn parse_quantity(value: &str) -> Result<u64> {
 
 #[derive(Deserialize)]
 struct RpcFailure {
+    data: Option<Box<Value>>,
     code: i64,
     message: String,
 }

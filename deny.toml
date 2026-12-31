@@ -3,6 +3,9 @@ all-features = true
 
 [advisories]
 version = 2
+ignore = [
+    { id = "RUSTSEC-2024-0436", reason = "Alloy macros use paste through syn-solidity. Remove when that dependency is dropped." },
+]
 
 [licenses]
 version = 2
@@ -13,6 +16,8 @@ allow = [
 # The bundled Mozilla trust anchor data has a separate data license.
 exceptions = [
     { crate = "webpki-roots@1", allow = ["CDLA-Permissive-2.0"] },
+    # Alloy's Solidity macro expander uses this version. Review any upgrade separately.
+    { crate = "tiny-keccak@=2.0.2", allow = ["CC0-1.0"] },
 ]
 
 [bans]

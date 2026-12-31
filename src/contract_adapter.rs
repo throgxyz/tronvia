@@ -22,11 +22,8 @@ fn to_contract_error(error: Error) -> ContractError {
             ContractError::BroadcastUnconfirmed { tx_id, source }
         }
         Error::ConfirmationTimeout { tx_id, last_error } => ContractError::ConfirmationTimeout {
-            // tron-contract 0.6 only exposes a diagnostic string on timeouts.
-            last_error: Some(match last_error {
-                Some(error) => format!("transaction {tx_id}: {error}"),
-                None => format!("transaction {tx_id}"),
-            }),
+            tx_id,
+            last_error: last_error.map(|error| error.to_string()),
         },
         error => ContractError::from_transport(error),
     }
@@ -143,11 +140,14 @@ mod tests {
     fn timeout_retains_transaction_id_and_polling_error() {
         let tx_id = TxId::from([7; 32]);
         for last_error in [None, Some(Box::new(Error::NodeError("poll failed".into())))] {
-            let failed = last_error.is_some();
+            let expected = last_error.as_ref().map(ToString::to_string);
             let error = to_contract_error(Error::ConfirmationTimeout { tx_id, last_error });
-            assert!(matches!(error, ContractError::ConfirmationTimeout { .. }));
+            assert_eq!(error.tx_id(), Some(tx_id));
             assert!(error.to_string().contains(&tx_id.to_string()));
-            assert_eq!(error.to_string().contains("poll failed"), failed);
+            let ContractError::ConfirmationTimeout { last_error, .. } = error else {
+                panic!("expected a confirmation timeout");
+            };
+            assert_eq!(last_error, expected);
         }
     }
 }

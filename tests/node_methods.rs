@@ -200,7 +200,7 @@ endpoint!(get_transaction_by_id, [wallet, solidity, pbft], "POST", "gettransacti
     json!({"value": hex::encode(transaction_id())}), transaction(), call get_transaction_by_id(transaction_id()) => transaction_id(), check .unwrap().tx_id());
 endpoint!(get_transaction_info, [wallet, solidity, pbft], "POST", "gettransactioninfobyid",
     json!({"value": hex::encode(hash())}), receipt(), call get_transaction_info(hash()) => 9, check .unwrap().block_number);
-endpoint!(get_transaction_infos_by_block, [wallet, solidity], "POST", "gettransactioninfobyblocknum",
+endpoint!(get_transaction_infos_by_block, [wallet, solidity, pbft], "POST", "gettransactioninfobyblocknum",
     json!({"num":9,"visible":false}), json!([receipt()]), call get_transaction_infos_by_block(9) => hash(), check [0].tx_id);
 endpoint!(trigger_constant_contract, [wallet, solidity, pbft], "POST", "triggerconstantcontract",
     trigger_body(), json!({"result":{"result":true},"constant_result":["cafe"],"energy_used":17}), call trigger_constant_contract(trigger()) => [0xca, 0xfe], check .output.as_ref());
@@ -226,7 +226,7 @@ endpoint!(get_paginated_exchange_list, [wallet], "POST", "getpaginatedexchangeli
     json!({"offset":3,"limit":7}), json!({"exchanges":[exchange()]}), call get_paginated_exchange_list(3, 7) => 7, check [0].exchange_id);
 endpoint!(list_witnesses, [wallet, solidity, pbft], "GET", "listwitnesses",
     Value::Null, json!({"witnesses":[witness()]}), call list_witnesses() => 31, check [0].vote_count);
-endpoint!(get_paginated_now_witness_list, [wallet, solidity], "POST", "getpaginatednowwitnesslist",
+endpoint!(get_paginated_now_witness_list, [wallet, solidity, pbft], "POST", "getpaginatednowwitnesslist",
     json!({"offset":3,"limit":7}), json!({"witnesses":[witness()]}), call get_paginated_now_witness_list(3, 7) => 31, check [0].vote_count);
 endpoint!(get_delegated_resource, [wallet, solidity, pbft], "POST", "getdelegatedresource",
     delegation_body(), delegation(), call get_delegated_resource(address(), receiver()) => 21, check [0].energy_amount.as_sun());

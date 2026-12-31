@@ -1,6 +1,6 @@
 [package]
 name = "tronvia"
-version = "0.1.1"
+version = "0.2.0"
 exclude = ["/tools", "/.github", "/openapi"]
 edition = "2024"
 rust-version = "1.91.1"
@@ -15,14 +15,15 @@ contracts = ["dep:async-trait", "dep:tron-contract"]
 jsonrpc = []
 
 [dependencies]
-tron-primitives = { version = "0.6.0", default-features = false }
-tron-rpc-types = { version = "0.6.1", default-features = false }
-tron-contract = { version = "0.6.0", features = ["provider"], optional = true }
-tron-signer = { version = "0.6.0", default-features = false }
+tron-primitives = { version = "0.7.0", default-features = false }
+tron-rpc-types = { version = "0.7.0", default-features = false }
+tron-contract = { version = "0.7.0", features = ["provider"], optional = true }
+tron-signer = { version = "0.7.0", default-features = false }
 
 async-trait = { version = "0.1.92", optional = true }
 futures = { version = "0.3", default-features = false, features = ["async-await", "std"] }
 hex = "0.4"
+httpdate = "1.0"
 progenitor-client = "0.11.2"
 prost = "0.14"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }

@@ -1,13 +1,12 @@
 //! Remaining FullNode reads: governance, markets, delegation, peers, and pending pool.
 
-use serde_json::Value;
 use tron_primitives::{Address, B256, Trx, TxId};
 use tron_rpc_types::{
     AccountInfo, DelegatedResource, DelegatedResourceIndex, MarketOrderInfo, NodeAddress,
     ProposalInfo, SignedTransaction, Transaction, WitnessInfo,
 };
 
-use super::{Wallet, transaction::broadcast_json};
+use super::{Wallet, envelope::broadcast_json};
 use crate::{Result, types::SignWeight};
 
 impl Wallet {
@@ -110,12 +109,6 @@ impl Wallet {
         self.node.list_network_nodes().await
     }
 
-    /// Read `/monitor/getstatsinfo`. The payload is the node's metrics document.
-    #[expect(dead_code)]
-    pub(crate) async fn metrics(&self) -> Result<Value> {
-        self.node.metrics().await
-    }
-
     /// Read the TRX balance trace for an account at one block.
     pub async fn get_account_balance(
         &self,
@@ -124,12 +117,6 @@ impl Wallet {
         block_hash: B256,
     ) -> Result<Trx> {
         self.node.get_account_balance(address, block_number, block_hash).await
-    }
-
-    /// Read the balance trace for one block. The value is the node's trace document.
-    #[expect(dead_code)]
-    pub(crate) async fn get_block_balance(&self, number: i64, hash: B256) -> Result<Value> {
-        self.node.get_block_balance(number, hash).await
     }
 
     /// Read how the supplied signatures weigh against the transaction permission.

@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use reqwest::StatusCode;
 use serde::Deserialize;
 use serde_json::json;
@@ -148,21 +150,7 @@ impl NodeReader {
                 json!({"startNum": start, "endNum": end, "visible": false}),
             )
             .await?;
-        let mut blocks = Vec::with_capacity(response.block.len());
-        for block in response.block {
-            let block = block
-                .into_summary()?
-                .ok_or_else(|| Error::malformed("empty block in range response"))?;
-            if !(start..end).contains(&block.number)
-                || blocks.last().is_some_and(|previous: &BlockInfo| previous.number >= block.number)
-            {
-                return Err(Error::malformed(
-                    "block range response is out of range or out of order",
-                ));
-            }
-            blocks.push(block);
-        }
-        Ok(blocks)
+        response.into_blocks((end - start) as usize, start..end)
     }
 
     pub(crate) async fn get_blocks_by_latest_num(&self, count: i64) -> Result<Vec<BlockInfo>> {
@@ -172,17 +160,7 @@ impl NodeReader {
         }
         let response: BlockListJson =
             self.post("getblockbylatestnum", json!({"num": count})).await?;
-        let mut blocks = Vec::with_capacity(response.block.len());
-        for block in response.block {
-            let block = block
-                .into_summary()?
-                .ok_or_else(|| Error::malformed("empty block in latest-block response"))?;
-            if blocks.last().is_some_and(|previous: &BlockInfo| previous.number >= block.number) {
-                return Err(Error::malformed("latest blocks are out of order"));
-            }
-            blocks.push(block);
-        }
-        Ok(blocks)
+        response.into_blocks(count as usize, 0..)
     }
 
     pub(crate) async fn get_transaction_count_by_block_num(&self, number: i64) -> Result<u64> {
@@ -206,6 +184,34 @@ fn missing_get_block(error: &Error) -> bool {
 struct BlockListJson {
     #[serde(default)]
     block: Vec<BlockJson>,
+}
+
+impl BlockListJson {
+    fn into_blocks(
+        self,
+        limit: usize,
+        heights: impl std::ops::RangeBounds<i64>,
+    ) -> Result<Vec<BlockInfo>> {
+        if self.block.len() > limit {
+            return Err(Error::malformed("node returned more blocks than requested"));
+        }
+        let mut seen = HashSet::with_capacity(self.block.len());
+        let mut blocks = Vec::with_capacity(self.block.len());
+        for block in self.block {
+            let block =
+                block.into_summary()?.ok_or_else(|| Error::malformed("empty block in list"))?;
+            if !heights.contains(&block.number) {
+                return Err(Error::malformed("block height outside requested range"));
+            }
+            if !seen.insert(block.hash)
+                || blocks.last().is_some_and(|previous: &BlockInfo| previous.number >= block.number)
+            {
+                return Err(Error::malformed("blocks are duplicated or out of order"));
+            }
+            blocks.push(block);
+        }
+        Ok(blocks)
+    }
 }
 
 #[derive(Deserialize)]

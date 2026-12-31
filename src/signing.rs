@@ -137,7 +137,8 @@ impl PendingTransaction {
         self.tx_id
     }
 
-    /// Set the polling interval.
+    /// Set the minimum polling interval. A longer HTTP Retry-After delay
+    /// is honored within the total confirmation timeout.
     pub fn with_poll_interval(mut self, interval: Duration) -> Self {
         self.interval = interval.max(Duration::from_millis(1));
         self
@@ -163,15 +164,19 @@ impl PendingTransaction {
         let mut last_error = None;
         let polling = async {
             loop {
+                let mut delay = self.interval;
                 match node.get_transaction_info(self.tx_id).await {
                     Ok(Some(receipt)) => return Ok(receipt),
                     Ok(None) => {}
                     Err(error) if error.is_retryable() => {
+                        if let Error::Http { retry_after: Some(retry_after), .. } = &error {
+                            delay = delay.max(*retry_after);
+                        }
                         last_error = Some(Box::new(error));
                     }
                     Err(error) => return Err(error),
                 }
-                tokio::time::sleep(self.interval).await;
+                tokio::time::sleep(delay.min(self.timeout)).await;
             }
         };
         match tokio::time::timeout(self.timeout, polling).await {

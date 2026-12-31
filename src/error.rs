@@ -20,7 +20,7 @@ pub enum Error {
     Http {
         /// Status received from the endpoint.
         status: StatusCode,
-        /// Server-provided retry delay when available in seconds.
+        /// Delay from a Retry-After delta or HTTP date, when available.
         retry_after: Option<Duration>,
     },
     /// The node or indexer rejected the request in its response body.
@@ -62,6 +62,28 @@ pub enum Error {
         #[source]
         last_error: Option<Box<Self>>,
     },
+    /// A required block was absent from the RPC endpoint.
+    #[cfg(feature = "jsonrpc")]
+    #[error("JSON-RPC block not found")]
+    RpcBlockNotFound,
+    /// The RPC endpoint knows this transaction but cannot locate its block.
+    #[cfg(feature = "jsonrpc")]
+    #[error("JSON-RPC transaction {tx_id} has no known block")]
+    RpcTransactionUnlocated {
+        /// ID of the transaction being queried.
+        tx_id: TxId,
+    },
+    /// An eth_call or eth_estimateGas failure with additional server data.
+    #[cfg(feature = "jsonrpc")]
+    #[error("JSON-RPC {code}: {message}")]
+    JsonRpcExecution {
+        /// JSON-RPC error code. java-tron uses 3 for a VM revert.
+        code: i64,
+        /// Server-provided message.
+        message: String,
+        /// Raw JSON-RPC error.data, retained for custom errors and gateway-specific details.
+        data: Box<serde_json::Value>,
+    },
     /// The JSON-RPC server returned a protocol error.
     #[cfg(feature = "jsonrpc")]
     #[error("JSON-RPC {code}: {message}")]
@@ -74,9 +96,22 @@ pub enum Error {
 }
 
 impl Error {
+    /// Decode java-tron code 3 revert bytes, preserving an empty `0x` payload.
+    /// Returns None for other errors or non-hex data. Raw data remains available
+    /// on [`Error::JsonRpcExecution`].
+    #[cfg(feature = "jsonrpc")]
+    pub fn rpc_revert_data(&self) -> Option<tron_primitives::Bytes> {
+        let Self::JsonRpcExecution { code: 3, data, .. } = self else {
+            return None;
+        };
+        hex::decode(data.as_str()?.strip_prefix("0x")?).ok().map(Into::into)
+    }
+
     /// The transaction ID available for recovery after an uncertain outcome.
     pub const fn tx_id(&self) -> Option<TxId> {
         match self {
+            #[cfg(feature = "jsonrpc")]
+            Self::RpcTransactionUnlocated { tx_id } => Some(*tx_id),
             Self::BroadcastUnconfirmed { tx_id, .. } => Some(*tx_id),
             Self::ConfirmationTimeout { tx_id, .. } => Some(*tx_id),
             _ => None,

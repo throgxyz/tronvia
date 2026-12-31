@@ -253,4 +253,23 @@ impl Pbft {
     pub async fn get_bandwidth_prices(&self) -> Result<PriceSchedule> {
         PriceSchedule::parse(&self.node.price_schedule("getbandwidthprices").await?)
     }
+
+    /// Read /walletpbft receipts by nonnegative height. Empty blocks return an empty list.
+    /// Receipts carry Included confirmation. A mismatched height is a malformed response.
+    pub async fn get_transaction_infos_by_block(
+        &self,
+        height: i64,
+    ) -> Result<Vec<TransactionInfo>> {
+        self.node.get_transaction_infos_by_block(height).await
+    }
+
+    /// Read /walletpbft witnesses with current votes. Offset and limit must be nonnegative.
+    /// Empty pages return an empty list. Invalid witness addresses are errors.
+    pub async fn get_paginated_now_witness_list(
+        &self,
+        offset: i64,
+        limit: i64,
+    ) -> Result<Vec<WitnessInfo>> {
+        self.node.get_paginated_now_witness_list(offset, limit).await
+    }
 }
